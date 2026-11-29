@@ -21,7 +21,8 @@
     
     <!-- IRC Server Connection -->
     <Parameter name="jwebirc.webchatHost" value="localhost" override="false"/>
-    <Parameter name="jwebirc.webchatBind" value="127.0.0.1" override="false"/>
+    <Parameter name="jwebirc.webchatBind" value="" override="false"/>
+    <Parameter name="jwebirc.webchatBindIpv6" value="" override="false"/>
     <!-- Default port: 6669 (plaintext), 6697 (TLS/SSL), or your custom port -->
     <Parameter name="jwebirc.webchatPort" value="6697" override="false"/>
     <!-- Enable TLS/SSL: set to 'true' for secure connections, 'false' for plaintext -->

@@ -20,7 +20,8 @@
     String customServersEnabled = param(ctx, "jwebirc.customServersEnabled", "false");
     String sessionTimeout = param(ctx, "jwebirc.sessionTimeout", "500");
     String webchatHost = param(ctx, "jwebirc.webchatHost", "localhost");
-    String webchatBind = param(ctx, "jwebirc.webchatBind", "127.0.0.1");
+    String webchatBind = param(ctx, "jwebirc.webchatBind", "");
+    String webchatBindIpv6 = param(ctx, "jwebirc.webchatBindIpv6", "");
     String webchatPort = param(ctx, "jwebirc.webchatPort", "6669");
     String webchatSsl = param(ctx, "jwebirc.webchatSsl", "false");
     String ircWebSocketUrl = param(ctx, "jwebirc.ircWebSocketUrl", "");

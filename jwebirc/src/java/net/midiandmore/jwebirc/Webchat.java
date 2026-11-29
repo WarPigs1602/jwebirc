@@ -28,6 +28,7 @@ import java.io.Writer;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
@@ -213,6 +214,8 @@ public class Webchat {
         int sessionTimeout;
         int nickLength;
         String host;
+        String bind;
+        String bindIpv6;
         int port;
         boolean ssl;
         String ircWebSocketUrl;
@@ -269,6 +272,8 @@ public class Webchat {
             }
         }
         config.host = (String) hs.getAttribute("webchat_host");
+        config.bind = (String) hs.getAttribute("webchat_bind");
+        config.bindIpv6 = (String) hs.getAttribute("webchat_bind_ipv6");
         config.ircWebSocketUrl = (String) hs.getAttribute("irc_websocket_url");
         config.ircWebSocketOrigin = (String) hs.getAttribute("irc_websocket_origin");
         try {
@@ -362,24 +367,97 @@ public class Webchat {
                 || webchatConfig.forwardedForIps == null || webchatConfig.forwardedForIps.isBlank()) {
             return;
         }
-        if (config.getUserProperties().containsKey(webchatConfig.forwardedForHeader.toLowerCase()) 
-                && webchatConfig.ip != null && webchatConfig.ip.contains(webchatConfig.forwardedForIps)) {
-            webchatConfig.hostname = (String) config.getUserProperties().getOrDefault(webchatConfig.forwardedForHeader.toLowerCase(), "127.0.0.1");
+        Object forwardedHeader = config.getUserProperties().get(webchatConfig.forwardedForHeader.toLowerCase());
+        Object remoteAddress = config.getUserProperties().get("ip");
+        String proxyPeerIp = remoteAddress instanceof String ? (String) remoteAddress : webchatConfig.ip;
+        String forwardedIp = forwardedHeader instanceof String
+                ? resolveForwardedClientIp((String) forwardedHeader, proxyPeerIp, webchatConfig.forwardedForIps)
+                : null;
+        if (forwardedIp != null) {
+            webchatConfig.ip = forwardedIp;
+            webchatConfig.hostname = forwardedIp;
             try {
-                webchatConfig.ip = InetAddress.getByName(webchatConfig.hostname).getHostAddress();
+                webchatConfig.hostname = InetAddress.getByName(forwardedIp).getHostName();
             } catch (UnknownHostException ex) {
-                LOGGER.log(Level.FINE, "Could not resolve forwarded hostname to IP", ex);
-            }
-            try {
-                webchatConfig.hostname = InetAddress.getByName(webchatConfig.ip).getHostName();
-            } catch (UnknownHostException ex) {
-                LOGGER.log(Level.FINE, "Could not reverse resolve forwarded IP to hostname", ex);
+                LOGGER.log(Level.FINE, "Could not reverse resolve forwarded client IP to hostname", ex);
             }
         }
         
         // Parse and normalize IP addresses
         webchatConfig.ip = normalizeIpAddress(webchatConfig.ip);
         webchatConfig.hostname = normalizeIpAddress(webchatConfig.hostname);
+    }
+
+    static String resolveForwardedClientIp(String forwardedFor, String remoteAddress, String trustedProxyIps) {
+        if (forwardedFor == null || forwardedFor.isBlank() || remoteAddress == null
+                || trustedProxyIps == null || trustedProxyIps.isBlank()) {
+            return null;
+        }
+
+        IPAddress peer = parseIpAddress(remoteAddress);
+        if (peer == null) {
+            return null;
+        }
+
+        List<IPAddress> trustedRanges = new ArrayList<>();
+        for (String configuredRange : trustedProxyIps.split(",")) {
+            String range = configuredRange.trim();
+            if (range.isEmpty()) {
+                continue;
+            }
+            try {
+                trustedRanges.add(new IPAddressString(range).toAddress());
+            } catch (AddressStringException ex) {
+                LOGGER.log(Level.WARNING, "Ignoring invalid trusted proxy address or CIDR: {0}", range);
+            }
+        }
+        if (!isTrustedProxy(peer, trustedRanges)) {
+            return null;
+        }
+
+        IPAddress client = peer;
+        String[] forwardedAddresses = forwardedFor.split(",");
+        for (int i = forwardedAddresses.length - 1; i >= 0; i--) {
+            if (!isTrustedProxy(client, trustedRanges)) {
+                break;
+            }
+            client = parseIpAddress(forwardedAddresses[i]);
+            if (client == null) {
+                LOGGER.log(Level.WARNING, "Ignoring invalid IP in forwarded-for header");
+                return null;
+            }
+        }
+        try {
+            return InetAddress.getByName(client.toNormalizedString()).getHostAddress();
+        } catch (UnknownHostException ex) {
+            LOGGER.log(Level.WARNING, "Could not convert forwarded client IP to a socket address", ex);
+            return null;
+        }
+    }
+
+    private static IPAddress parseIpAddress(String address) {
+        String value = address.trim();
+        if (value.isEmpty() || value.contains("/")) {
+            return null;
+        }
+        int zoneIndex = value.indexOf('%');
+        if (zoneIndex >= 0) {
+            value = value.substring(0, zoneIndex);
+        }
+        try {
+            return new IPAddressString(value).toAddress();
+        } catch (AddressStringException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isTrustedProxy(IPAddress address, List<IPAddress> trustedRanges) {
+        for (IPAddress range : trustedRanges) {
+            if (range.contains(address)) {
+                return true;
+            }
+        }
+        return false;
     }
     
     private String normalizeIpAddress(String address) {
@@ -425,7 +503,8 @@ public class Webchat {
         try {
             setParser(new IrcParser(config.host, config.port, config.ssl, config.serverPassword, 
                     config.ident, config.user, config.password, config.webircMode, config.webircCgi, config.hmac,
-                    config.ircWebSocketUrl, config.ircWebSocketOrigin, config.customServer));
+                    config.ircWebSocketUrl, config.ircWebSocketOrigin, config.customServer,
+                    config.bind, config.bindIpv6));
             
             // Set WEBIRC :secure flag configuration
             getParser().setWebircIncludeSecure(config.webircIncludeSecure);

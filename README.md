@@ -333,7 +333,10 @@ Quick navigation:
 <Parameter name="jwebirc.webchatHost" value="irc.example.com" override="false" />
 
 <!-- Optional Server Binding Address -->
-<Parameter name="jwebirc.webchatBind" value="127.0.0.1" override="false" />
+<Parameter name="jwebirc.webchatBind" value="" override="false" />
+
+<!-- Optional IPv6-specific bind address (overrides webchatBind for IPv6 destinations) -->
+<Parameter name="jwebirc.webchatBindIpv6" value="" override="false" />
 
 <!-- IRC Server Port (default: 6667 for plain, 6697 for SSL/TLS) -->
 <Parameter name="jwebirc.webchatPort" value="6667" override="false" />
@@ -346,6 +349,7 @@ Quick navigation:
 ```
 
 **SSL/TLS Connection Details:**
+- `jwebirc.webchatBind` binds outgoing default or user-selected IRC TCP/TLS connections to a local source address. `jwebirc.webchatBindIpv6` optionally overrides it for IPv6 destinations, so dual-stack deployments can specify one local IPv4 and one local IPv6 address. If the IPv6-specific value is empty, `webchatBind` is used as the fallback. Each address must be assigned to a local network interface. Leave both empty to let the operating system choose the source address. Native IRC WebSocket transport (`jwebirc.ircWebSocketUrl`) does not support either bind setting and reports that explicitly.
 - When `jwebirc.webchatSsl` is `true`, all connections use SSL/TLS encryption (TLSv1.3, TLSv1.2, TLSv1.1, TLSv1)
 - SSL flag is case-insensitive and supports: `"true"`, `"1"`, `"yes"` (also handles null/whitespace safely)
 - Self-signed certificates are automatically accepted for development/private IRC servers
@@ -570,12 +574,13 @@ Users access display options via the **⚙️ Settings** button on the login pag
 
 ### IP Forwarding Configuration
 
-When running behind a reverse proxy or load balancer:
+When running behind a reverse proxy or load balancer, jWebIRC uses the forwarded client IP only when the direct WebSocket peer is in the trusted proxy list. IPv4, IPv6 and CIDR ranges are supported. Configure only proxy addresses/ranges, not client networks. For a proxy chain, addresses are checked from right to left, skipping trusted proxy hops; configure every proxy hop that should be trusted. The proxy must append the connecting peer to the configured header (as Nginx does with `$proxy_add_x_forwarded_for`).
+
 ```xml
 <!-- Header name containing forwarded IP -->
 <Parameter name="jwebirc.forwardedForHeader" value="X-Forwarded-For" override="false" />
 
-<!-- Comma-separated list of trusted proxy IPs -->
+<!-- Comma-separated trusted proxy IPv4/IPv6 addresses or CIDR ranges -->
 <Parameter name="jwebirc.forwardedForIps" value="127.0.0.1,10.0.0.0/8" override="false" />
 ```
 

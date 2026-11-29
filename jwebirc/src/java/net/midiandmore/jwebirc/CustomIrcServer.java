@@ -2,7 +2,6 @@ package net.midiandmore.jwebirc;
 
 import java.io.IOException;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.Socket;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -44,13 +43,28 @@ public final class CustomIrcServer {
     }
 
     Socket connect() throws IOException {
+        return connect(null, null);
+    }
+
+    Socket connect(String bindAddress) throws IOException {
+        return connect(bindAddress, null);
+    }
+
+    Socket connect(String bindAddress, String bindIpv6) throws IOException {
         InetAddress[] addresses = InetAddress.getAllByName(host);
         validateAddresses(addresses);
         IOException failure = null;
+        boolean hasCompatibleAddress = false;
         for (InetAddress address : addresses) {
-            Socket socket = new Socket();
+            InetAddress localAddress = SocketConnector.selectLocalAddress(address, bindAddress, bindIpv6);
+            if (localAddress != null
+                    && (localAddress.getAddress().length == 4) != (address.getAddress().length == 4)) {
+                continue;
+            }
+            hasCompatibleAddress = true;
+            Socket socket = null;
             try {
-                socket.connect(new InetSocketAddress(address, port), 10000);
+                socket = SocketConnector.connect(address, port, localAddress);
                 if (!tls) {
                     return socket;
                 }
@@ -64,13 +78,18 @@ public final class CustomIrcServer {
                 secure.setSoTimeout(0);
                 return secure;
             } catch (IOException ex) {
-                try {
-                    socket.close();
-                } catch (IOException closeEx) {
-                    ex.addSuppressed(closeEx);
+                if (socket != null) {
+                    try {
+                        socket.close();
+                    } catch (IOException closeEx) {
+                        ex.addSuppressed(closeEx);
+                    }
                 }
                 failure = ex;
             }
+        }
+        if (!hasCompatibleAddress) {
+            throw new IOException("IRC server has no address compatible with the configured local bind addresses");
         }
         throw new IOException("Could not connect to the selected IRC server", failure);
     }

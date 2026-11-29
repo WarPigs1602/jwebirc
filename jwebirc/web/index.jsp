@@ -63,6 +63,7 @@
     session.setAttribute("webchat_reconnect_grace_ms", webchatReconnectGraceMs);
     session.setAttribute("webchat_host", webchatHost);
     session.setAttribute("webchat_bind", webchatBind);
+    session.setAttribute("webchat_bind_ipv6", webchatBindIpv6);
     session.setAttribute("webchat_port", webchatPort);
     session.setAttribute("webchat_ssl", webchatSsl);
     session.setAttribute("irc_websocket_url", ircWebSocketUrl);

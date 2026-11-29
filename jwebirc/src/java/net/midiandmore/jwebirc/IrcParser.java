@@ -13,7 +13,6 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.List;
 import java.util.Locale;
@@ -348,6 +347,7 @@ public class IrcParser {
     private String mode;
     private String cgi;
     private String bind;
+    private String bindIpv6;
     private long hmacTemporal;
     private boolean useSasl = false;
     private String saslUsername;
@@ -393,15 +393,25 @@ public class IrcParser {
     private static final String AUTHENTICATE_ABORT = "AUTHENTICATE *";
 
     protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin) throws IOException {
-        this(host, port, ssl, serverPassword, ident, user, password, mode, cgi, hmacTemporal, webSocketUrl, webSocketOrigin, false);
+        this(host, port, ssl, serverPassword, ident, user, password, mode, cgi, hmacTemporal, webSocketUrl, webSocketOrigin, false, null, null);
     }
 
     protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin, boolean customServer) throws IOException {
+        this(host, port, ssl, serverPassword, ident, user, password, mode, cgi, hmacTemporal, webSocketUrl, webSocketOrigin, customServer, null, null);
+    }
+
+    protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin, boolean customServer, String bind) throws IOException {
+        this(host, port, ssl, serverPassword, ident, user, password, mode, cgi, hmacTemporal, webSocketUrl, webSocketOrigin, customServer, bind, null);
+    }
+
+    protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin, boolean customServer, String bind, String bindIpv6) throws IOException {
         setHmacTemporal(Long.parseLong(hmacTemporal));
         setMode(mode);
         setCgi(cgi);
         setHost(host);
         setPort(port);
+        setBind(bind);
+        this.bindIpv6 = bindIpv6;
         setSsl(webSocketUrl != null && !webSocketUrl.isBlank()
                 ? webSocketUrl.trim().regionMatches(true, 0, "wss:", 0, 4) : ssl);
         setServerPassword(serverPassword);
@@ -410,6 +420,9 @@ public class IrcParser {
         setPassword(password);
         
         if (webSocketUrl != null && !webSocketUrl.isBlank()) {
+            if ((bind != null && !bind.isBlank()) || (bindIpv6 != null && !bindIpv6.isBlank())) {
+                throw new IOException("jwebirc.webchatBind and jwebirc.webchatBindIpv6 are not supported with the IRC WebSocket transport");
+            }
             webSocket = IrcWebSocket.connect(webSocketUrl.trim(), webSocketOrigin);
             return;
         }
@@ -418,13 +431,12 @@ public class IrcParser {
         Socket connectedSocket = null;
         try {
             if (customServer) {
-                connectedSocket = new CustomIrcServer(host, Integer.toString(port), ssl).connect();
+                connectedSocket = new CustomIrcServer(host, Integer.toString(port), ssl)
+                        .connect(getBind(), bindIpv6);
             } else if (ssl) {
                 connectedSocket = createSSLSocket(host, port);
             } else {
-                // Create regular socket for unencrypted connection
-                connectedSocket = new Socket();
-                connectedSocket.connect(new InetSocketAddress(InetAddress.getByName(host).getHostAddress(), port), 10000);
+                connectedSocket = createConnectedSocket(host, port);
             }
             
             setSocket(connectedSocket);
@@ -485,9 +497,7 @@ public class IrcParser {
             sslContext.init(null, trustAllCerts, new java.security.SecureRandom());
             SSLSocketFactory sslSocketFactory = sslContext.getSocketFactory();
             
-            // First create a plain socket and connect
-            plainSocket = new Socket();
-            plainSocket.connect(new InetSocketAddress(host, port), 10000); // 10 second timeout
+            plainSocket = createConnectedSocket(host, port);
             
             // Wrap the connected socket with SSL
             SSLSocket sslSocket = (SSLSocket) sslSocketFactory.createSocket(
@@ -517,6 +527,35 @@ public class IrcParser {
             closeSocketSafely(plainSocket);
             throw new IOException("SSL connection failed: " + e.getMessage(), e);
         }
+    }
+
+    private Socket createConnectedSocket(String host, int port) throws IOException {
+        String localBind = getBind();
+        if ((localBind == null || localBind.isBlank())
+                && (bindIpv6 == null || bindIpv6.isBlank())) {
+            return SocketConnector.connect(InetAddress.getByName(host), port, null);
+        }
+
+        InetAddress[] remoteAddresses = InetAddress.getAllByName(host);
+        IOException lastFailure = null;
+        boolean hasCompatibleAddress = false;
+        for (InetAddress remoteAddress : remoteAddresses) {
+            InetAddress localAddress = SocketConnector.selectLocalAddress(remoteAddress, localBind, bindIpv6);
+            if (localAddress != null
+                    && (localAddress.getAddress().length == 4) != (remoteAddress.getAddress().length == 4)) {
+                continue;
+            }
+            hasCompatibleAddress = true;
+            try {
+                return SocketConnector.connect(remoteAddress, port, localAddress);
+            } catch (IOException ex) {
+                lastFailure = ex;
+            }
+        }
+        if (!hasCompatibleAddress) {
+            throw new IOException("IRC server has no address compatible with the configured local bind addresses");
+        }
+        throw new IOException("Could not connect to IRC server using the configured local bind address", lastFailure);
     }
 
     /**
