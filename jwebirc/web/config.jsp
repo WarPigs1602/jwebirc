@@ -15,11 +15,16 @@
 
     String webchatSessionTimeout = param(ctx, "jwebirc.webchatSessionTimeout", "300000");
     String webchatReconnectGraceMs = param(ctx, "jwebirc.webchatReconnectGraceMs", "30000");
+    String webchatPersistentConnection = param(ctx, "jwebirc.webchatPersistentConnection", "false");
+    String webchatPersistentAccounts = param(ctx, "jwebirc.webchatPersistentAccounts", "");
+    String customServersEnabled = param(ctx, "jwebirc.customServersEnabled", "false");
     String sessionTimeout = param(ctx, "jwebirc.sessionTimeout", "500");
     String webchatHost = param(ctx, "jwebirc.webchatHost", "localhost");
     String webchatBind = param(ctx, "jwebirc.webchatBind", "127.0.0.1");
     String webchatPort = param(ctx, "jwebirc.webchatPort", "6669");
     String webchatSsl = param(ctx, "jwebirc.webchatSsl", "false");
+    String ircWebSocketUrl = param(ctx, "jwebirc.ircWebSocketUrl", "");
+    String ircWebSocketOrigin = param(ctx, "jwebirc.ircWebSocketOrigin", "");
     String webchatServerPassword = param(ctx, "jwebirc.webchatServerPassword", "");
     String webchatIdent = param(ctx, "jwebirc.webchatIdent", "webchat");
     String webchatUser = param(ctx, "jwebirc.webchatUser", "jwebirc");

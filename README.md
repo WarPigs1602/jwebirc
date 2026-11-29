@@ -64,6 +64,7 @@ Then open: `http://localhost:8080/jwebirc/`
 - **Session Management**: Automatic session handling with configurable timeouts
 - **SSL/TLS Support**: Connect to IRC servers using secure connections with full certificate validation
 - **Multi-channel Support**: Join and manage multiple IRC channels simultaneously
+- **Optional Server Selection**: Allow users to connect to another public IRC server
 - **Private Messages**: Support for private messaging between users
 - **Protected Kick/Ban**: Operators cannot kick or ban users with equal or higher channel status
 
@@ -351,6 +352,100 @@ Quick navigation:
 - Use port `6697` (standard) when enabling SSL, or `6667` for plaintext connections
 - For production UnrealIRCD and similar servers: use port `6697` with `jwebirc.webchatSsl=true`
 
+### User-selected IRC servers
+
+The login form can optionally allow users to select a public IRC server:
+
+Set this parameter in the external Tomcat context descriptor when one is used.
+The bundled `META-INF/context.xml` intentionally does not define it, so its
+default remains `false` unless the deployment opts in.
+
+```xml
+<Parameter name="jwebirc.customServersEnabled" value="true" override="false" />
+```
+
+This is disabled by default. Each chat session connects to one server; users
+enter a hostname or IP (IPv6 without brackets), port and TLS preference. The
+last host, port and TLS choice are stored in browser localStorage without
+passwords. Saved channel lists are isolated by host, port and TLS setting, and
+the default server's remembered login channel is not applied to custom servers.
+Privileged users can also opt into a persistent connection to the chosen server;
+reopening the same browser session resumes that connection. End an existing
+connection with `/quit` (or wait until it closes) before switching servers.
+
+Custom servers use TCP only, even when the default server uses IRC WebSockets.
+TLS is enabled by default for a new selection and verifies the certificate and
+hostname against the JVM trust store. Plain TCP transmits IRC credentials and
+messages unencrypted. The default server's PASS and WEBIRC/CGIIRC/HMAC settings
+are not sent to custom servers; optional user-provided SASL credentials are
+sent to the selected IRC server.
+
+The gateway resolves each hostname at connection time, rejects the entire
+result if any address is non-public, and connects to a validated address
+without resolving it again. Private, loopback, link-local and other reserved
+addresses are blocked, but network routing and public-address services can
+still pose risks. Enable this feature only when appropriate, and restrict
+outbound traffic with firewall rules, including access to the gateway's own
+public endpoints and infrastructure.
+
+### IRCd WebSocket transport
+
+The gateway can connect to a native IRCv3 WebSocket listener such as Fish-IRCd
+instead of TCP/TLS. This is separate from the browser-to-jWebIRC WebSocket.
+Enable it by setting the full listener URL; the empty default retains TCP/TLS:
+
+```xml
+<Parameter name="jwebirc.ircWebSocketUrl" value="wss://irc.example.com:8443/" override="false" />
+<!-- Only needed when the IRCd enforces an Origin allowlist -->
+<Parameter name="jwebirc.ircWebSocketOrigin" value="https://chat.example.com" override="false" />
+```
+
+The listener must negotiate `text.ircv3.net` (one UTF-8 IRC line per WebSocket
+message, without CRLF). The URL determines the host, port, path and encryption;
+`webchatHost`, `webchatPort` and `webchatSsl` apply only to TCP. WSS uses Java's
+default certificate and hostname verification, so private certificates must be
+trusted in the JVM trust store. WEBIRC/CGIIRC and SASL remain configured as usual;
+the WEBIRC `:secure` flag follows the `wss` scheme. For Fish-IRCd, use a regular
+WebSocket listener, not a Cloudflare-only listener, unless the required proxy
+headers are supplied by a trusted proxy. Configure its Origin allowlist to accept
+the configured origin, if enabled.
+
+**Fish-IRCd WEBIRC limitation:** A normal Fish-IRCd WebSocket listener rejects
+the `WEBIRC` command with `Use a different port`. A WebIRC authorization block
+alone does not make a WebSocket listener a WEBIRC port. If forwarding the real
+client IP is required, use a configured Fish-IRCd WEBIRC TCP listener instead
+(`ircWebSocketUrl` empty, `webircMode` set to `WEBIRC`) until the IRCd supports
+WEBIRC over WebSocket. Do not silently disable WEBIRC: without it, the IRCd
+normally sees the gateway's IP rather than the client's IP.
+
+**WSS certificate troubleshooting:** `PKIX path building failed` means the JVM
+running Tomcat cannot build a trusted chain for the listener's certificate.
+Configure Fish-IRCd (or its TLS proxy) to send the complete certificate chain.
+For a private CA or self-signed certificate, verify its fingerprint independently
+and add the CA certificate (or the self-signed server certificate) to the trust
+store used by Tomcat's JVM. Do not import a private key. A custom trust store
+replaces the JVM's default trusted certificates; include any other CAs your
+application needs. Configure it with `javax.net.ssl.trustStore` and the
+appropriate trust-store password using your server's protected configuration,
+then restart Tomcat. Check the Tomcat JVM's actual `java.home` and trust-store
+settings if the failure persists.
+
+The hostname in the WSS URL must also match a DNS Subject Alternative Name in
+the server certificate. For example, `wss://localhost:6444` requires `localhost`
+in the certificate; otherwise use a matching hostname that resolves from the
+Tomcat host. The Origin header is separate and does not change TLS hostname
+verification. Do not disable certificate or hostname verification.
+
+To run the transport and TCP regression tests on Windows after building the WAR:
+
+```powershell
+$api = "$env:USERPROFILE\.m2\repository\jakarta\platform\jakarta.jakartaee-web-api\11.0.0\jakarta.jakartaee-web-api-11.0.0.jar"
+$cp = "jwebirc\target\classes;jwebirc\target\jwebirc\WEB-INF\lib\*;$api"
+New-Item -ItemType Directory -Force jwebirc\target\test-classes | Out-Null
+javac -encoding UTF-8 -cp $cp -d jwebirc\target\test-classes jwebirc\test\net\midiandmore\jwebirc\IrcWebSocketTest.java
+java -cp "jwebirc\target\test-classes;$cp" net.midiandmore.jwebirc.IrcWebSocketTest
+```
+
 ### Session Configuration
 
 ```xml
@@ -365,6 +460,40 @@ Quick navigation:
 ```
 
 - `jwebirc.webchatReconnectGraceMs` controls how long an existing IRC connection is kept alive after a WebSocket disconnect to allow session re-entry.
+
+### Persistent Connection (Bouncer-like Mode)
+
+Optionally keep the IRC connection online after the browser is closed, similar to
+TheLounge's private mode. Only preconfigured privileged jWebIRC accounts may
+opt in. These accounts are separate from IRC SASL; SASL remains optional.
+
+```xml
+<Parameter name="jwebirc.webchatPersistentConnection" value="true" override="false" />
+<Parameter name="jwebirc.webchatPersistentAccounts" value="alice:SALT:HASH;bob:SALT:HASH" override="false" />
+```
+
+Replace each placeholder with a generated entry. After building the WAR, run the
+following on the server in an interactive console for each account; enter its
+password at the prompt, not on the command line:
+
+```powershell
+java -cp jwebirc\target\classes net.midiandmore.jwebirc.PersistentAccounts alice
+```
+
+Copy the printed `name:salt:hash` entries into the configuration, separated by
+semicolons. Names are case-sensitive and may contain letters, digits, `.`, `_`
+and `-`. Passwords are stored as salted PBKDF2-HMAC-SHA-256 hashes (600,000
+iterations); use unique strong passwords. Protect the server configuration.
+Empty or malformed account configuration disables persistent mode. After five
+failed attempts for an account, further attempts are blocked for five minutes.
+Changes require an application restart and terminate existing connections.
+
+- Privileged users select the persistent option and enter their separate jWebIRC account name and password. Regular users can continue connecting without it.
+- The credentials are checked only for this feature; they are not sent to IRC or retained in the HTTP session. IRC SASL can be enabled separately on the same form.
+- Closing the tab or browser does not send `QUIT`. The gateway answers IRC `PING`s itself and buffers up to 2000 lines received while no browser is attached.
+- Opening the site again with the same browser session cookie skips the login form, restores channels, topics and nick lists and replays the missed lines. Opening it in a second window takes over that user's session.
+- Use `/quit` to end the connection. The connection also ends when the IRC server closes it.
+- The HTTP session gets a long-lived, Secure, HttpOnly cookie and does not expire while connected. HTTPS and a same-origin browser request are required because the cookie grants access to the chat. Behind a TLS-terminating proxy, configure the servlet container to recognize the original HTTPS scheme and host from a trusted proxy. State is kept in memory; reopening requires the same browser cookie, and a container restart ends the connections.
 
 ### WEBIRC/CGIIRC Configuration
 
@@ -386,7 +515,7 @@ For proper IP forwarding to IRC servers using WEBIRC gateway protocol (RFC 7194)
 ```
 
 **WEBIRC :secure Flag Details:**
-- When `jwebirc.webircIncludeSecure` is `true` and SSL/TLS is enabled (`jwebirc.webchatSsl=true`), the WEBIRC command will include the `:secure` suffix
+- When `jwebirc.webircIncludeSecure` is `true` and the IRC transport uses TLS (`jwebirc.webchatSsl=true` for TCP, or a `wss://` URL), the WEBIRC command will include the `:secure` suffix
 - Example with secure flag: `WEBIRC password user 10.0.0.100 10.0.0.100 :secure`
 - Example without secure flag: `WEBIRC password user 10.0.0.100 10.0.0.100`
 - The `:secure` flag is recognized by modern IRC servers (UnrealIRCD, Inspircd, etc.) to properly classify encrypted gateway connections

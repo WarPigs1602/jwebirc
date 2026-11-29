@@ -650,6 +650,10 @@ class ChatManager {
         const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = new URL('Webchat', window.location.href);
         wsUrl.protocol = wsProtocol;
+        if (this.reconnectInProgress) {
+            // The page keeps its state across an automatic reconnect: only missed lines are needed.
+            wsUrl.searchParams.set('replay', 'missed');
+        }
 
         this.socket = new WebSocket(wsUrl.toString());
         this.setupWebSocket();
@@ -880,7 +884,9 @@ class ChatManager {
         }
 
         try {
-            if (this.socket.readyState === WebSocket.OPEN && window.postManager) {
+            // A persistent session keeps its IRC connection; only /quit ends it.
+            if (!window.jwebircPersistentConnection
+                    && this.socket.readyState === WebSocket.OPEN && window.postManager) {
                 window.postManager.sendRawMessage('/QUIT :' + reason);
             }
         } catch (e) {
@@ -1001,7 +1007,7 @@ class ChatManager {
         // Save the list of channels to localStorage for persistent storage
         try {
             const channelList = Array.from(this.joinedChannels);
-            localStorage.setItem('jwebirc_channels', JSON.stringify(channelList));
+            localStorage.setItem(window.jwebircChannelStorageKey || 'jwebirc_channels', JSON.stringify(channelList));
         } catch (e) {
             console.error('Could not save channels to localStorage:', e);
         }
@@ -1010,7 +1016,7 @@ class ChatManager {
     loadSavedChannels() {
         // Load saved channels from localStorage (persistent storage)
         try {
-            const saved = localStorage.getItem('jwebirc_channels');
+            const saved = localStorage.getItem(window.jwebircChannelStorageKey || 'jwebirc_channels');
             if (saved) {
                 const parsed = JSON.parse(saved);
                 const normalized = Array.isArray(parsed)

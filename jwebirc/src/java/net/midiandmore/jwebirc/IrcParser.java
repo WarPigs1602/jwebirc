@@ -15,6 +15,7 @@ import java.io.StringReader;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.List;
 import java.util.Locale;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -337,6 +338,9 @@ public class IrcParser {
     private String password;
     private PrintWriter out;
     private BufferedReader in;
+    private IrcWebSocket webSocket;
+    private final SessionReplay replay = new SessionReplay();
+    private volatile boolean persistent;
     private String loginChannels;
     private String hostname;
     private String ip;
@@ -388,22 +392,34 @@ public class IrcParser {
     private static final String CAP_END = "CAP END";
     private static final String AUTHENTICATE_ABORT = "AUTHENTICATE *";
 
-    protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal) throws IOException {
+    protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin) throws IOException {
+        this(host, port, ssl, serverPassword, ident, user, password, mode, cgi, hmacTemporal, webSocketUrl, webSocketOrigin, false);
+    }
+
+    protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin, boolean customServer) throws IOException {
         setHmacTemporal(Long.parseLong(hmacTemporal));
         setMode(mode);
         setCgi(cgi);
         setHost(host);
         setPort(port);
-        setSsl(ssl);
+        setSsl(webSocketUrl != null && !webSocketUrl.isBlank()
+                ? webSocketUrl.trim().regionMatches(true, 0, "wss:", 0, 4) : ssl);
         setServerPassword(serverPassword);
         setIdent(ident);
         setUser(user);
         setPassword(password);
         
+        if (webSocketUrl != null && !webSocketUrl.isBlank()) {
+            webSocket = IrcWebSocket.connect(webSocketUrl.trim(), webSocketOrigin);
+            return;
+        }
+
         // Create socket with SSL/TLS support if enabled
         Socket connectedSocket = null;
         try {
-            if (ssl) {
+            if (customServer) {
+                connectedSocket = new CustomIrcServer(host, Integer.toString(port), ssl).connect();
+            } else if (ssl) {
                 connectedSocket = createSSLSocket(host, port);
             } else {
                 // Create regular socket for unencrypted connection
@@ -684,6 +700,18 @@ public class IrcParser {
     protected void parseCommands(String line, Session session) {
         // Keep original line with tags for forwarding to client
         String originalLine = line;
+
+        if (persistent) {
+            session = replay.record(originalLine, session);
+            if (session == null || !session.isOpen()) {
+                SessionReplay.Parsed detached = SessionReplay.parse(originalLine);
+                if ("PING".equals(detached.command())) {
+                    // No browser is attached to answer, so the gateway keeps the IRC connection alive.
+                    submitMessage("PONG :%s", detached.params().isEmpty() ? "" : detached.params().get(detached.params().size() - 1));
+                    return;
+                }
+            }
+        }
         
         // Strip IRCv3 message tags for backend parsing only
         String lineForParsing = line;
@@ -1553,6 +1581,15 @@ public class IrcParser {
 
     protected void submitMessage(String text, Object... args) {
         text = text.formatted(args);
+        if (webSocket != null) {
+            try {
+                webSocket.send(text);
+                Logger.getLogger(IrcParser.class.getName()).log(Level.FINE, "IRC >> {0}", text);
+            } catch (IOException ex) {
+                Logger.getLogger(IrcParser.class.getName()).log(Level.SEVERE, "Failed to send IRC WebSocket message", ex);
+            }
+            return;
+        }
         var o = getOut();
         if (o == null) {
             Logger.getLogger(IrcParser.class.getName()).log(Level.SEVERE, "ERROR: PrintWriter is null, cannot send: {0}", text);
@@ -1570,10 +1607,12 @@ public class IrcParser {
     }
 
     protected void logout(String reason) {
-        if (getOut() != null) {
+        if (getOut() != null || webSocket != null) {
             try {
                 submitMessage("QUIT :%s", reason);
-                getOut().flush();
+                if (getOut() != null) {
+                    getOut().flush();
+                }
             } catch (Exception e) {
                 Logger.getLogger(IrcParser.class.getName()).log(Level.WARNING, "Error sending QUIT message", e);
             }
@@ -1586,6 +1625,10 @@ public class IrcParser {
      * This method is synchronized to prevent multiple threads from cleaning up simultaneously
      */
     public synchronized void closeConnection() {
+        if (webSocket != null) {
+            webSocket.close();
+            return;
+        }
         // Close output stream first (stop sending)
         if (out != null) {
             try {
@@ -1620,6 +1663,47 @@ public class IrcParser {
         }
     }
 
+    String readLine() throws IOException {
+        return webSocket != null ? webSocket.readLine() : getIn().readLine();
+    }
+
+    protected void setPersistent(boolean persistent) {
+        this.persistent = persistent;
+    }
+
+    /**
+     * Attaches a browser to this running IRC session. A full replay restores the
+     * client state of a freshly loaded page; otherwise only the lines received
+     * while no browser was attached are delivered.
+     *
+     * @param target the new browser session
+     * @param fullReplay true if the page has no state yet
+     */
+    protected void resumeClient(Session target, boolean fullReplay) {
+        List<String> channels;
+        synchronized (replay) {
+            if (fullReplay) {
+                sendText("NOTICE AUTH *** (jwebirc) Resumed your persistent IRC session.\n", target, "chat", "");
+                for (String stateLine : replay.stateLines()) {
+                    sendText(stateLine + "\n", target, "chat", "");
+                }
+            }
+            List<String> missed = replay.drainMissed();
+            if (!missed.isEmpty()) {
+                sendText("NOTICE AUTH *** (jwebirc) Messages received while you were away follow.\n", target, "chat", "");
+                for (String missedLine : missed) {
+                    sendText(missedLine + "\n", target, "chat", "");
+                }
+            }
+            replay.attach(target);
+            channels = fullReplay ? replay.channels() : List.of();
+        }
+        for (String channel : channels) {
+            submitMessage("TOPIC %s", channel);
+            submitMessage("NAMES %s", channel);
+        }
+    }
+
     /**
      * Thread-safe method to send text via WebSocket
      * @param text
@@ -1634,7 +1718,8 @@ public class IrcParser {
         }
         
         if (!session.isOpen()) {
-            Logger.getLogger(IrcParser.class.getName()).log(Level.WARNING, "Cannot send message: WebSocket session is closed");
+            // Expected while a persistent session runs without an attached browser.
+            Logger.getLogger(IrcParser.class.getName()).log(persistent ? Level.FINE : Level.WARNING, "Cannot send message: WebSocket session is closed");
             return;
         }
         

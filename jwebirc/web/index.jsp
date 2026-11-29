@@ -5,6 +5,7 @@
 --%>
 
 <%@page import="java.util.ArrayList"%>
+<%@page import="jakarta.servlet.http.Cookie"%>
 <%@page import = "net.midiandmore.jwebirc.*" %>
 <%@page contentType="text/html" pageEncoding="UTF-8" trimDirectiveWhitespaces="true"%>
 <%@include file="init.jsp"%>
@@ -34,7 +35,29 @@
     }
     session.setAttribute("ui_lang", uiLang);
     request.setAttribute("ui_lang", uiLang);
-    
+
+    boolean persistentConnectionAvailable = webchatPersistentConnection != null
+            && "true".equalsIgnoreCase(webchatPersistentConnection.trim());
+    PersistentAccounts persistentAccounts = null;
+    if (persistentConnectionAvailable) {
+        synchronized (application) {
+            persistentAccounts = (PersistentAccounts) application.getAttribute("jwebirc.persistentAccounts");
+            if (persistentAccounts == null) {
+                try {
+                    persistentAccounts = new PersistentAccounts(webchatPersistentAccounts);
+                    application.setAttribute("jwebirc.persistentAccounts", persistentAccounts);
+                    if (persistentAccounts.isEmpty()) {
+                        application.log("Persistent mode is disabled: no privileged accounts are configured.");
+                    }
+                } catch (IllegalArgumentException ex) {
+                    application.log("Invalid persistent account configuration; persistent mode is disabled.", ex);
+                }
+            }
+        }
+        if (persistentAccounts == null || persistentAccounts.isEmpty()) {
+            persistentConnectionAvailable = false;
+        }
+    }
     var nick = (String) session.getAttribute("nick");
     session.setAttribute("webchat_session_timout", webchatSessionTimeout);
     session.setAttribute("webchat_reconnect_grace_ms", webchatReconnectGraceMs);
@@ -42,6 +65,8 @@
     session.setAttribute("webchat_bind", webchatBind);
     session.setAttribute("webchat_port", webchatPort);
     session.setAttribute("webchat_ssl", webchatSsl);
+    session.setAttribute("irc_websocket_url", ircWebSocketUrl);
+    session.setAttribute("irc_websocket_origin", ircWebSocketOrigin);
     session.setAttribute("webchat_server_password", webchatServerPassword);
     session.setAttribute("webchat_ident", webchatIdent);
     session.setAttribute("webchat_user", webchatUser);
@@ -67,6 +92,8 @@
     session.setAttribute("forwarded_for_header", forwardedForHeader);
     session.setAttribute("forwarded_for_ips", forwardedForIps);
     String captchaError = null;
+    String persistentError = null;
+    String serverError = null;
     String userFontSize = "14";
     String userHue = "0";
     var paramC = request.getParameter("channels");
@@ -86,6 +113,11 @@
         }
     }
     var paramConnect = request.getParameter("connect");
+    boolean connectSubmitted = paramConnect != null;
+    boolean persistentRequested = "true".equals(request.getParameter("persistentConnection"));
+    boolean customServerAvailable = "true".equalsIgnoreCase(customServersEnabled.trim());
+    boolean customServerRequested = "true".equals(request.getParameter("customServer"));
+    CustomIrcServer selectedServer = null;
     if (paramConnect != null) {
         // CAPTCHA Validation
         if (captchaEnabled != null && captchaEnabled.equalsIgnoreCase("true")) {
@@ -97,7 +129,7 @@
             if (forwardedFor != null && !forwardedFor.isEmpty() && forwardedForIps.contains(remoteIp)) {
                 remoteIp = forwardedFor.split(",")[0].trim();
             }
-            
+
             CaptchaValidator.CaptchaType cType = CaptchaValidator.CaptchaType.NONE;
             String siteKey = "";
             String secretKey = "";
@@ -146,6 +178,49 @@
             paramConnect = null; // Prevent connection
         }
     }
+
+    if (paramConnect != null && customServerRequested) {
+        try {
+            if (!customServerAvailable || !"POST".equalsIgnoreCase(request.getMethod())) {
+                throw new IllegalArgumentException("Custom servers are not available");
+            }
+            selectedServer = new CustomIrcServer(request.getParameter("customServerHost"),
+                    request.getParameter("customServerPort"), "true".equals(request.getParameter("customServerTls")));
+        } catch (IllegalArgumentException ex) {
+            serverError = uiLang.equals("de")
+                    ? "Ungültiger Server oder Port. Prüfe die Eingaben und versuche es erneut."
+                    : "Invalid server or port. Check your input and try again.";
+            paramConnect = null;
+        }
+    }
+
+    if (paramConnect != null && Webchat.hasPersistentSession(session.getId())) {
+        persistentError = uiLang.equals("de")
+                ? "Es gibt bereits eine dauerhafte Sitzung. Öffne die Startseite erneut oder beende sie mit /quit."
+                : "A persistent session is already active. Reopen the start page or end it with /quit.";
+        paramConnect = null;
+    } else if (paramConnect != null && (customServerRequested
+            || "true".equals(session.getAttribute("custom_irc_server")))
+            && Webchat.hasActiveSession(session.getId())) {
+        serverError = uiLang.equals("de")
+                ? "Beende die bestehende IRC-Sitzung mit /quit oder warte, bis sie geschlossen ist, bevor du den Server wechselst."
+                : "End the existing IRC session with /quit or wait for it to close before changing servers.";
+        paramConnect = null;
+    } else if (paramConnect != null && persistentRequested) {
+        boolean secureRequest = request.isSecure() && "POST".equalsIgnoreCase(request.getMethod())
+                && PersistentAccounts.sameOrigin(request.getHeader("Origin"), request.getScheme(),
+                        request.getServerName(), request.getServerPort());
+        if (!persistentConnectionAvailable || !secureRequest
+                || !persistentAccounts.authenticate(request.getParameter("persistentUsername"),
+                        request.getParameter("persistentPassword"))) {
+            persistentError = uiLang.equals("de")
+                    ? "Dauerhafte Verbindung nicht möglich. Prüfe HTTPS und die Zugangsdaten."
+                    : "Persistent connection unavailable. Check HTTPS and your credentials.";
+            paramConnect = null;
+        } else {
+            request.changeSessionId();
+        }
+    }
     
     // Retrieve user preferences from cookies for error page styling (compatible without lambdas)
     String fontSizeCookie = null;
@@ -164,9 +239,32 @@
     
     if (fontSizeCookie != null) userFontSize = fontSizeCookie;
     if (hueCookie != null) userHue = hueCookie;
+
+    boolean resumePersistent = !connectSubmitted && persistentConnectionAvailable
+            && "true".equalsIgnoreCase(String.valueOf(session.getAttribute("webchat_persistent_connection")))
+            && Webchat.hasPersistentSession(session.getId());
+    boolean persistentConnectionEnabled = resumePersistent;
     
-    if (paramConnect != null) {
-        var paramNick = request.getParameter("nick");
+    if (paramConnect != null || resumePersistent) {
+        var paramNick = "";
+        var paramChannel = "";
+        if (resumePersistent) {
+            String storedNick = (String) session.getAttribute("param-nick");
+            String storedChannel = (String) session.getAttribute("param-channel");
+            paramNick = storedNick != null ? storedNick : "";
+            paramChannel = storedChannel != null ? storedChannel : "";
+        } else {
+        session.setAttribute("custom_irc_server", Boolean.toString(selectedServer != null));
+        if (selectedServer != null) {
+            session.setAttribute("custom_irc_host", selectedServer.host());
+            session.setAttribute("custom_irc_port", selectedServer.port());
+            session.setAttribute("custom_irc_tls", selectedServer.tls());
+        } else {
+            session.removeAttribute("custom_irc_host");
+            session.removeAttribute("custom_irc_port");
+            session.removeAttribute("custom_irc_tls");
+        }
+        paramNick = request.getParameter("nick");
         if (paramNick == null) {
             paramNick = request.getParameter("name");
         }
@@ -177,7 +275,7 @@
             paramNick = paramNick.substring(0, nickMaxLength);
         }
         session.setAttribute("param-nick", paramNick);
-        var paramChannel = request.getParameter("channel");
+        paramChannel = request.getParameter("channel");
         if (paramChannel == null) {
             paramChannel = request.getParameter("channels");
         }
@@ -195,14 +293,22 @@
         var paramUseSasl = request.getParameter("useSasl");
         var paramSaslUsername = request.getParameter("saslUsername");
         var paramSaslPassword = request.getParameter("saslPassword");
+        persistentConnectionEnabled = persistentRequested;
         String configuredSaslMechanism = saslMechanism != null ? saslMechanism.trim() : "PLAIN";
+        String paramSaslMechanism = request.getParameter("saslMechanism");
+        if (customServerRequested && paramSaslMechanism != null && !paramSaslMechanism.isBlank()) {
+            configuredSaslMechanism = paramSaslMechanism.trim();
+        }
         if (!"PLAIN".equalsIgnoreCase(configuredSaslMechanism)
                 && !"SCRAM-SHA-256".equalsIgnoreCase(configuredSaslMechanism)
                 && !"SCRAM-SHA-512".equalsIgnoreCase(configuredSaslMechanism)) {
             configuredSaslMechanism = "PLAIN";
         }
         
-        if (paramUseSasl != null && paramUseSasl.equals("true")) {
+        if (!resumePersistent) {
+            session.setAttribute("webchat_persistent_connection", Boolean.toString(persistentConnectionEnabled));
+        }
+        if (!resumePersistent && paramUseSasl != null && paramUseSasl.equals("true")) {
             if (paramSaslUsername != null && !paramSaslUsername.isBlank()) {
                 session.setAttribute("sasl_username", paramSaslUsername);
             } else {
@@ -215,11 +321,34 @@
             }
             session.setAttribute("sasl_mechanism", configuredSaslMechanism);
             session.setAttribute("use_sasl", "true");
-        } else {
+        } else if (!resumePersistent) {
             session.setAttribute("use_sasl", "false");
             session.setAttribute("sasl_username", "");
             session.setAttribute("sasl_password", "");
             session.setAttribute("sasl_mechanism", configuredSaslMechanism);
+        }
+        if (persistentConnectionEnabled && !resumePersistent) {
+            session.setAttribute("webchat_original_session_timeout", session.getMaxInactiveInterval());
+            session.setMaxInactiveInterval(-1);
+            var cookieConfig = application.getSessionCookieConfig();
+            String cookieName = cookieConfig.getName();
+            if (cookieName == null || cookieName.isBlank()) {
+                cookieName = "JSESSIONID";
+            }
+            Cookie persistentSessionCookie = new Cookie(cookieName, session.getId());
+            String cookiePath = cookieConfig.getPath();
+            if (cookiePath == null || cookiePath.isBlank()) {
+                cookiePath = request.getContextPath().isEmpty() ? "/" : request.getContextPath();
+            }
+            persistentSessionCookie.setPath(cookiePath);
+            if (cookieConfig.getDomain() != null && !cookieConfig.getDomain().isBlank()) {
+                persistentSessionCookie.setDomain(cookieConfig.getDomain());
+            }
+            persistentSessionCookie.setHttpOnly(true);
+            persistentSessionCookie.setSecure(true);
+            persistentSessionCookie.setMaxAge(Integer.MAX_VALUE);
+            response.addCookie(persistentSessionCookie);
+        }
         }
 %>
 <jsp:include page="header-webchat.jsp"/>
@@ -240,7 +369,11 @@
                 </div>
                 <div class="nav-brand-text">
                     <span class="nav-brand-title">jWebIRC</span>
+                    <% if ("true".equals(session.getAttribute("custom_irc_server"))) { %>
+                    <span class="nav-brand-subtitle"><%= session.getAttribute("custom_irc_host") %>:<%= session.getAttribute("custom_irc_port") %></span>
+                    <% } else { %>
                     <span class="nav-brand-subtitle" data-i18n="nav.channels">Channels</span>
+                    <% } %>
                 </div>
             </div>
             
@@ -535,6 +668,10 @@
     window.jwebircLang = "<%= uiLang %>";
     window.user = "<% out.print(paramNick); %>";
     window.chan = "<% out.print(paramChannel); %>";
+    window.jwebircChannelStorageKey = <%= "true".equals(session.getAttribute("custom_irc_server"))
+            ? "\"jwebirc_channels:custom:" + session.getAttribute("custom_irc_host") + ":"
+                + session.getAttribute("custom_irc_port") + ":" + session.getAttribute("custom_irc_tls") + "\""
+            : "\"jwebirc_channels\"" %>;
     window.nickMaxLength = parseInt("<%= nickMaxLength %>", 10) || 15;
     // Robust parsing to avoid JS errors if values are not literal booleans/numbers
     window.historyCommandEnabled = "<%= historyCommandEnabled %>" === "true";
@@ -603,6 +740,10 @@
     });
 </script>
 <% boolean debugAssetsEnabled = "true".equalsIgnoreCase(application.getInitParameter("jwebirc.debugAssets")); %>
+<script>
+    window.jwebircPersistentConnection = <%= persistentConnectionEnabled %>;
+    window.jwebircPersistentResuming = <%= resumePersistent %>;
+</script>
 <%
 String bundleVersion = (String) application.getAttribute("jwebirc.bundleVersion");
 if (bundleVersion == null) {
@@ -767,12 +908,55 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                     setCookie('jwebirc_useSasl', checkbox.checked ? 'true' : 'false');
                 }
             }
+
+            function togglePersistentFields() {
+                const enabled = document.getElementById('persistentConnection').checked;
+                document.getElementById('persistentFields').style.display = enabled ? 'block' : 'none';
+                document.getElementById('persistentUsername').required = enabled;
+                document.getElementById('persistentPassword').required = enabled;
+            }
+
+            let channelRestoredFromCookie = false;
+            function toggleCustomServerFields() {
+                const enabled = document.getElementById('customServer').checked;
+                document.getElementById('customServerFields').style.display = enabled ? 'block' : 'none';
+                document.getElementById('customServerHost').required = enabled;
+                document.getElementById('customServerPort').required = enabled;
+                const saslMechanismGroup = document.getElementById('saslMechanismGroup');
+                if (saslMechanismGroup) {
+                    saslMechanismGroup.style.display = enabled ? 'block' : 'none';
+                }
+                if (enabled && channelRestoredFromCookie) {
+                    document.getElementById('channelInput').value = '';
+                    channelRestoredFromCookie = false;
+                }
+            }
             
             // Restore form values on load
             window.addEventListener('DOMContentLoaded', function() {
                 const nickInput = document.getElementById('nickInput');
                 const channelInput = document.getElementById('channelInput');
                 const useSaslCheckbox = document.getElementById('useSaslAuth');
+                const customServer = document.getElementById('customServer');
+                const customHost = document.getElementById('customServerHost');
+                const customPort = document.getElementById('customServerPort');
+                const customTls = document.getElementById('customServerTls');
+                if (customServer) {
+                    try {
+                        const saved = JSON.parse(localStorage.getItem('jwebirc_custom_server') || 'null');
+                        if (saved && typeof saved.host === 'string' && typeof saved.port === 'string') {
+                            customHost.value = saved.host;
+                            customPort.value = saved.port;
+                            customTls.checked = saved.tls === true;
+                            const savedMechanism = document.getElementById('saslMechanism');
+                            if (savedMechanism && typeof saved.saslMechanism === 'string') {
+                                savedMechanism.value = saved.saslMechanism;
+                            }
+                        }
+                    } catch (error) {
+                        console.warn('Could not restore custom IRC server:', error);
+                    }
+                }
                 
                 // URL parameters take priority
                 const urlChannels = getUrlParameter('channels') || getUrlParameter('channel');
@@ -790,7 +974,14 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                     const savedChannel = getCookie('jwebirc_channel');
                     if (savedChannel) {
                         channelInput.value = savedChannel;
+                        channelRestoredFromCookie = true;
                     }
+                }
+                if (channelInput) {
+                    channelInput.addEventListener('input', function() { channelRestoredFromCookie = false; });
+                }
+                if (customServer && customServer.checked) {
+                    toggleCustomServerFields();
                 }
                 
                 // Load SASL checkbox state from cookie
@@ -806,10 +997,21 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                 const loginForm = document.forms['login'];
                 if (loginForm) {
                     loginForm.addEventListener('submit', function() {
+                        if (customServer && customServer.checked) {
+                            try {
+                                const mechanismSelect = document.getElementById('saslMechanism');
+                                localStorage.setItem('jwebirc_custom_server', JSON.stringify({
+                                    host: customHost.value, port: customPort.value, tls: customTls.checked,
+                                    saslMechanism: mechanismSelect ? mechanismSelect.value : 'PLAIN'
+                                }));
+                            } catch (error) {
+                                console.warn('Could not save custom IRC server:', error);
+                            }
+                        }
                         if (nickInput && nickInput.value) {
                             setCookie('jwebirc_nick', nickInput.value);
                         }
-                        if (channelInput && channelInput.value) {
+                        if (channelInput && channelInput.value && !(customServer && customServer.checked)) {
                             setCookie('jwebirc_channel', channelInput.value);
                         }
                     });
@@ -821,6 +1023,12 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
             <input name="connect" value="true" type="hidden">
             <input type="hidden" id="captchaToken" name="captchaToken" value="">
             <input type="hidden" id="uiLang" name="lang" value="<%= uiLang %>">
+            <% if (persistentError != null) { %>
+            <div class="alert alert-danger" role="alert"><%= persistentError %></div>
+            <% } %>
+            <% if (serverError != null) { %>
+            <div class="alert alert-danger" role="alert"><%= serverError %></div>
+            <% } %>
             
             <!-- Basic Information -->
             <div class="form-section">
@@ -856,6 +1064,33 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                 </div>
             </div>
             
+            <% if (customServerAvailable) { %>
+            <div class="form-section" style="margin-top: 1.5rem;">
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="customServer" name="customServer"
+                           value="true" onchange="toggleCustomServerFields()" <%= connectSubmitted && customServerRequested ? "checked" : "" %>>
+                    <label class="form-check-label" for="customServer" data-i18n="login.server.custom">Connect to another IRC server</label>
+                </div>
+                <div id="customServerFields" style="display: none;">
+                    <div class="form-floating mb-3">
+                        <input class="form-control" id="customServerHost" name="customServerHost"
+                               maxlength="253" autocomplete="off" placeholder=" ">
+                        <label for="customServerHost" data-i18n="login.server.host">Server hostname or IP</label>
+                    </div>
+                    <div class="form-floating mb-3">
+                        <input class="form-control" type="number" id="customServerPort" name="customServerPort"
+                               min="1" max="65535" value="6697" placeholder=" ">
+                        <label for="customServerPort" data-i18n="login.server.port">Port</label>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="customServerTls" name="customServerTls" value="true" checked>
+                        <label class="form-check-label" for="customServerTls" data-i18n="login.server.tls">Use TLS</label>
+                    </div>
+                    <div class="form-text" style="color: var(--text-secondary); font-size: 0.875rem;" data-i18n="login.server.info">Only public addresses are allowed. TLS is recommended, especially when using passwords.</div>
+                </div>
+            </div>
+            <% } %>
+
             <% if (saslEnabled != null && saslEnabled.equalsIgnoreCase("true")) { %>
             <!-- Authentication (Optional) -->
             <div class="form-section" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid rgba(255, 255, 255, 0.1);">
@@ -904,8 +1139,52 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                         </label>
                     </div>
 
+                    <% if (customServerAvailable) { %>
+                    <div class="form-floating mb-3" id="saslMechanismGroup" style="display: none;">
+                        <select class="form-select" id="saslMechanism" name="saslMechanism">
+                            <option value="PLAIN">PLAIN</option>
+                            <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
+                            <option value="SCRAM-SHA-512">SCRAM-SHA-512</option>
+                        </select>
+                        <label for="saslMechanism">
+                            <i class="fas fa-shield-alt"></i> <span data-i18n="login.sasl.mechanism">Authentication mechanism</span>
+                        </label>
+                    </div>
+                    <% } %>
+
                 </div>
             </div>
+            <% } %>
+            <% if (persistentConnectionAvailable) { %>
+            <div class="form-section" style="margin-top: 1.5rem;">
+                    <div class="form-check mb-3">
+                        <input class="form-check-input"
+                               type="checkbox"
+                               id="persistentConnection"
+                               name="persistentConnection"
+                               onchange="togglePersistentFields()"
+                               value="true">
+                        <label class="form-check-label" for="persistentConnection">
+                            <i class="fas fa-plug"></i>
+                            <span data-i18n="login.persistent.option">Keep me online after closing this page</span>
+                        </label>
+                        <div class="form-text" style="font-size: 0.8rem; color: #999;">
+                            <span data-i18n="login.persistent.info">Requires a privileged jWebIRC account, separate from SASL. Use /quit to disconnect; only enable on a trusted device.</span>
+                        </div>
+                    </div>
+                    <div id="persistentFields" style="display: none;">
+                        <div class="form-floating mb-3">
+                            <input class="form-control" id="persistentUsername" name="persistentUsername"
+                                   maxlength="64" autocomplete="username" placeholder=" ">
+                            <label for="persistentUsername" data-i18n="login.persistent.username">Privileged account name</label>
+                        </div>
+                        <div class="form-floating mb-3">
+                            <input class="form-control" type="password" id="persistentPassword" name="persistentPassword"
+                                   maxlength="200" autocomplete="current-password" placeholder=" ">
+                            <label for="persistentPassword" data-i18n="login.persistent.password">Privileged account password</label>
+                        </div>
+                    </div>
+                </div>
             <% } %>
             
             <!-- CAPTCHA Widget -->

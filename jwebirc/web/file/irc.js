@@ -1167,6 +1167,11 @@ class IRCParser {
     
     autoJoinAfterLogin() {
         if (this.login) {
+            if (window.jwebircPersistentResuming) {
+                window.jwebircPersistentResuming = false;
+                this.login = false;
+                return;
+            }
             
             // Collect all channels to join, prioritizing saved channels
             const channelsToJoin = new Set();

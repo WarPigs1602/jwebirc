@@ -26,6 +26,10 @@
     <Parameter name="jwebirc.webchatPort" value="6697" override="false"/>
     <!-- Enable TLS/SSL: set to 'true' for secure connections, 'false' for plaintext -->
     <Parameter name="jwebirc.webchatSsl" value="true" override="false"/>
+    <!-- Optional IRCv3 WebSocket URL; empty keeps the TCP/TLS connection above -->
+    <Parameter name="jwebirc.ircWebSocketUrl" value="" override="false"/>
+    <!-- Optional Origin header for IRCd WebSocket origin allowlists -->
+    <Parameter name="jwebirc.ircWebSocketOrigin" value="" override="false"/>
     <Parameter name="jwebirc.webchatServerPassword" value="" override="false"/>
     
     <!-- IRC Connection Identity -->
@@ -65,6 +69,11 @@
     <Parameter name="jwebirc.saslEnabled" value="true" override="false"/>
      <!-- SASL Mechanism: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512 -->
      <Parameter name="jwebirc.saslMechanism" value="PLAIN" override="false"/>
+     <!-- Allow only preconfigured privileged accounts to opt in to persistent mode.
+          Accounts are independent of IRC SASL. HTTPS is required. End with /QUIT.
+          Configure semicolon-separated name:salt:hash entries; see README for generation. -->
+     <Parameter name="jwebirc.webchatPersistentConnection" value="false" override="false"/>
+     <Parameter name="jwebirc.webchatPersistentAccounts" value="" override="false"/>
     
     <!-- ============================================
          CAPTCHA CONFIGURATION

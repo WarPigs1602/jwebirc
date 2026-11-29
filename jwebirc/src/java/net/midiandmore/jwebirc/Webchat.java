@@ -94,15 +94,42 @@ public class Webchat {
         private final String key;
         private final IrcParser parser;
         private final IrcThread ircThread;
+        private final boolean persistent;
         private ScheduledFuture<?> cleanupTask;
         private boolean attached;
         private Session attachedSession;
 
-        private ReconnectContext(String key, IrcParser parser, IrcThread ircThread) {
+        private ReconnectContext(String key, IrcParser parser, IrcThread ircThread, boolean persistent) {
             this.key = key;
             this.parser = parser;
             this.ircThread = ircThread;
+            this.persistent = persistent;
         }
+    }
+
+    /**
+     * Tells whether the HTTP session owns a running persistent IRC connection that a
+     * browser can be re-attached to.
+     *
+     * @param httpSessionId the HTTP session id
+     * @return true if a persistent IRC session is running
+     */
+    public static boolean hasPersistentSession(String httpSessionId) {
+        if (httpSessionId == null) {
+            return false;
+        }
+        ReconnectContext context = RECONNECT_CONTEXTS.get(httpSessionId);
+        return context != null && context.persistent && context.ircThread != null
+                && context.ircThread.getTask() != null && !context.ircThread.getTask().isDone();
+    }
+
+    public static boolean hasActiveSession(String httpSessionId) {
+        if (httpSessionId == null) {
+            return false;
+        }
+        ReconnectContext context = RECONNECT_CONTEXTS.get(httpSessionId);
+        return context != null && context.ircThread != null
+                && (context.ircThread.getTask() == null || !context.ircThread.getTask().isDone());
     }
 
     private HttpSession httpSession;
@@ -132,6 +159,13 @@ public class Webchat {
             return;
         }
 
+        if (isPersistentSession()
+                && !Boolean.TRUE.equals(config.getUserProperties().get("jwebirc.persistentOriginAllowed"))) {
+            LOGGER.log(Level.WARNING, "Rejected persistent WebSocket connection with an invalid origin");
+            closeSessionWithError(session, "Invalid WebSocket origin");
+            return;
+        }
+
         String reconnectKey = getReconnectKey();
         if (tryResumeReconnectContext(reconnectKey, session)) {
             return;
@@ -152,6 +186,7 @@ public class Webchat {
         
         // Initialize IRC parser
         if (!initializeIrcParser(session, webchatConfig)) {
+            resetPersistentSessionState();
             return; // Error occurred, session closed
         }
         
@@ -180,6 +215,8 @@ public class Webchat {
         String host;
         int port;
         boolean ssl;
+        String ircWebSocketUrl;
+        String ircWebSocketOrigin;
         String serverPassword;
         String ident;
         String user;
@@ -199,6 +236,8 @@ public class Webchat {
         String saslPassword;
         String nick;
         String channel;
+        boolean persistent;
+        boolean customServer;
     }
     
     private WebchatConfig loadWebchatConfig() {
@@ -230,6 +269,8 @@ public class Webchat {
             }
         }
         config.host = (String) hs.getAttribute("webchat_host");
+        config.ircWebSocketUrl = (String) hs.getAttribute("irc_websocket_url");
+        config.ircWebSocketOrigin = (String) hs.getAttribute("irc_websocket_origin");
         try {
             Object portAttr = hs.getAttribute("webchat_port");
             if (portAttr != null) {
@@ -282,6 +323,37 @@ public class Webchat {
         config.saslPassword = (String) hs.getAttribute("sasl_password");
         config.nick = (String) hs.getAttribute("param-nick");
         config.channel = (String) hs.getAttribute("param-channel");
+        config.persistent = isPersistentSession();
+        config.customServer = "true".equals(hs.getAttribute("custom_irc_server"));
+        if (config.customServer) {
+            String enabled = hs.getServletContext().getInitParameter("jwebirc.customServersEnabled");
+            if (enabled == null || !"true".equalsIgnoreCase(enabled.trim())) {
+                LOGGER.log(Level.WARNING, "Custom IRC server requested while the feature is disabled");
+                return null;
+            }
+            Object host = hs.getAttribute("custom_irc_host");
+            Object port = hs.getAttribute("custom_irc_port");
+            Object tls = hs.getAttribute("custom_irc_tls");
+            if (!(host instanceof String) || !(port instanceof Integer) || !(tls instanceof Boolean)) {
+                LOGGER.log(Level.WARNING, "Invalid custom IRC server session configuration");
+                return null;
+            }
+            try {
+                CustomIrcServer server = new CustomIrcServer((String) host, port.toString(), (Boolean) tls);
+                config.host = server.host();
+                config.port = server.port();
+                config.ssl = server.tls();
+            } catch (IllegalArgumentException ex) {
+                LOGGER.log(Level.WARNING, "Invalid custom IRC server session configuration", ex);
+                return null;
+            }
+            config.ircWebSocketUrl = "";
+            config.ircWebSocketOrigin = "";
+            config.serverPassword = "";
+            config.webircMode = "";
+            config.password = "";
+            config.webircCgi = "";
+        }
         return config;
     }
     
@@ -335,7 +407,8 @@ public class Webchat {
     }
     
     private boolean initializeIrcParser(Session session, WebchatConfig config) {
-        if (config.host == null || config.host.isBlank()) {
+        if ((config.ircWebSocketUrl == null || config.ircWebSocketUrl.isBlank())
+                && (config.host == null || config.host.isBlank())) {
             Logger.getLogger(Webchat.class.getName()).log(Level.SEVERE, "IRC host is not configured");
             try {
                 session.getBasicRemote().sendText(Json.createObjectBuilder()
@@ -351,10 +424,12 @@ public class Webchat {
         }
         try {
             setParser(new IrcParser(config.host, config.port, config.ssl, config.serverPassword, 
-                    config.ident, config.user, config.password, config.webircMode, config.webircCgi, config.hmac));
+                    config.ident, config.user, config.password, config.webircMode, config.webircCgi, config.hmac,
+                    config.ircWebSocketUrl, config.ircWebSocketOrigin, config.customServer));
             
             // Set WEBIRC :secure flag configuration
             getParser().setWebircIncludeSecure(config.webircIncludeSecure);
+            getParser().setPersistent(config.persistent);
             
             // Set SASL parameters if enabled
             if (config.useSasl != null && config.useSasl.equals("true")) {
@@ -385,6 +460,12 @@ public class Webchat {
             getParser().setHostname(config.hostname);
             getParser().setIp(config.ip);
             getParser().setRealname(config.realname);
+            HttpSession hs = getHttpSession();
+            if (hs != null) {
+                hs.removeAttribute("sasl_password");
+                hs.removeAttribute("sasl_username");
+                hs.removeAttribute("use_sasl");
+            }
             return true;
         } catch (IOException ex) {
             Logger.getLogger(Webchat.class.getName()).log(Level.SEVERE, "Failed to connect to IRC server: " + ex.getMessage(), ex);
@@ -424,8 +505,78 @@ public class Webchat {
             return;
         }
         p.setLoginChannels(channel);
-        setIrcThread(new IrcThread(p, config.nick, getSession(), getManagedExecutor()));
+        setIrcThread(new IrcThread(p, config.nick, getSession(), getManagedExecutor(),
+                () -> finishIrcSession(p)));
         registerReconnectContext();
+        if (getIrcThread().getTask() != null && getIrcThread().getTask().isDone()) {
+            RECONNECT_CONTEXTS.values().removeIf(context -> context.parser == p);
+        }
+    }
+
+    private void finishIrcSession(IrcParser parser) {
+        RECONNECT_CONTEXTS.values().removeIf(context -> context.parser == parser);
+        resetPersistentSessionState();
+    }
+
+    private void resetPersistentSessionState() {
+        HttpSession hs = getHttpSession();
+        if (hs == null) {
+            return;
+        }
+        try {
+            if (isPersistentSession()) {
+                Object originalTimeout = hs.getAttribute("webchat_original_session_timeout");
+                if (originalTimeout instanceof Integer timeout) {
+                    hs.setMaxInactiveInterval(timeout);
+                }
+                hs.removeAttribute("webchat_original_session_timeout");
+                hs.setAttribute("webchat_persistent_connection", "false");
+            }
+        } catch (IllegalStateException ex) {
+            LOGGER.log(Level.FINE, "HTTP session already invalidated while cleaning up persistent session", ex);
+        }
+    }
+
+    private boolean isPersistentSession() {
+        HttpSession hs = getHttpSession();
+        if (hs == null) {
+            return false;
+        }
+        try {
+            Object value = hs.getAttribute("webchat_persistent_connection");
+            return value != null && "true".equalsIgnoreCase(value.toString().trim());
+        } catch (IllegalStateException ex) {
+            LOGGER.log(Level.FINE, "HTTP session already invalidated while checking persistent mode", ex);
+            return false;
+        }
+    }
+
+    private boolean isMissedOnlyReplay() {
+        List<String> values = map == null ? null : map.get("replay");
+        return values != null && values.contains("missed");
+    }
+
+    /**
+     * Marks the persistent IRC session as running without a browser. The IRC connection
+     * stays open until the IRC server closes it, for example after /QUIT.
+     */
+    private void detachPersistent() {
+        String reconnectKey = getReconnectKey();
+        if (reconnectKey == null || reconnectKey.isBlank()) {
+            return;
+        }
+        ReconnectContext context = RECONNECT_CONTEXTS.get(reconnectKey);
+        if (context == null) {
+            return;
+        }
+        synchronized (context) {
+            if (context.attachedSession != null && context.attachedSession != getSession()) {
+                return;
+            }
+            context.attached = false;
+            context.attachedSession = null;
+        }
+        LOGGER.log(Level.INFO, "Persistent IRC session {0} keeps running without a browser", reconnectKey);
     }
 
     private String getReconnectKey() {
@@ -476,10 +627,14 @@ public class Webchat {
 
         synchronized (context) {
             if (context.attached && context.attachedSession != null && context.attachedSession.isOpen()) {
-                LOGGER.log(Level.FINE, "Reconnect context for HTTP session {0} is already attached to an open session, skipping", reconnectKey);
-                return false;
+                if (!context.persistent) {
+                    LOGGER.log(Level.FINE, "Reconnect context for HTTP session {0} is already attached to an open session, skipping", reconnectKey);
+                    return false;
+                }
+                closeQuietly(context.attachedSession, "Session resumed in another window");
             }
-            if (context.parser == null || context.ircThread == null) {
+            if (context.parser == null || context.ircThread == null
+                    || (context.persistent && context.ircThread.getTask() != null && context.ircThread.getTask().isDone())) {
                 LOGGER.log(Level.WARNING, "Reconnect context for HTTP session {0} is missing parser or thread, discarding", reconnectKey);
                 RECONNECT_CONTEXTS.remove(reconnectKey, context);
                 return false;
@@ -492,15 +647,28 @@ public class Webchat {
 
             context.attached = true;
             context.attachedSession = currentSession;
-            context.ircThread.setSession(currentSession);
             setParser(context.parser);
             setIrcThread(context.ircThread);
 
-            context.parser.sendText("NOTICE AUTH *** (jwebirc) WebSocket reconnected. Continuing existing IRC session.\n", currentSession, "chat", "");
+            if (context.persistent) {
+                context.parser.resumeClient(currentSession, !isMissedOnlyReplay());
+                context.ircThread.setSession(currentSession);
+            } else {
+                context.ircThread.setSession(currentSession);
+                context.parser.sendText("NOTICE AUTH *** (jwebirc) WebSocket reconnected. Continuing existing IRC session.\n", currentSession, "chat", "");
+            }
         }
 
         LOGGER.log(Level.INFO, "Reattached existing IRC session for HTTP session {0}", reconnectKey);
         return true;
+    }
+
+    private void closeQuietly(Session other, String reason) {
+        try {
+            other.close(new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, reason));
+        } catch (IOException ex) {
+            LOGGER.log(Level.FINE, "Could not close replaced browser session", ex);
+        }
     }
 
     private void registerReconnectContext() {
@@ -519,11 +687,21 @@ public class Webchat {
             }
         }
 
-        ReconnectContext context = new ReconnectContext(reconnectKey, getParser(), getIrcThread());
+        boolean persistent = isPersistentSession();
+        ReconnectContext context = new ReconnectContext(reconnectKey, getParser(), getIrcThread(), persistent);
+        if (persistent) {
+            context.attached = true;
+            context.attachedSession = getSession();
+        }
         RECONNECT_CONTEXTS.put(reconnectKey, context);
     }
 
     private void scheduleReconnectCleanup(String reasonPrefix) {
+        if (isPersistentSession()) {
+            detachPersistent();
+            return;
+        }
+
         String reconnectKey = getReconnectKey();
         if (reconnectKey == null || reconnectKey.isBlank() || getParser() == null) {
             cleanupResources();
@@ -664,7 +842,7 @@ public class Webchat {
      */
     @OnClose
     public synchronized void onClose(Session session, CloseReason closeReason) {
-        if (closeReason != null) {
+        if (!isPersistentSession() && closeReason != null) {
             CloseReason.CloseCode code = closeReason.getCloseCode();
             if (code == CloseReason.CloseCodes.NORMAL_CLOSURE || code == CloseReason.CloseCodes.GOING_AWAY) {
                 cleanupResources();
@@ -762,6 +940,14 @@ public class Webchat {
         @Override
         public void modifyHandshake(ServerEndpointConfig sec, HandshakeRequest req, HandshakeResponse response) {
             var request = getField(req, HttpServletRequest.class);
+            sec.getUserProperties().put("jwebirc.persistentOriginAllowed",
+                    request != null && request.isSecure()
+                    && PersistentAccounts.sameOrigin(request.getHeader("Origin"), request.getScheme(),
+                            request.getServerName(), request.getServerPort()));
+            if (request == null) {
+                LOGGER.log(Level.WARNING, "Unable to inspect WebSocket handshake request");
+                return;
+            }
             Enumeration<String> headerNames = request.getHeaderNames();
             while (headerNames.hasMoreElements()) {
                 String key = headerNames.nextElement();

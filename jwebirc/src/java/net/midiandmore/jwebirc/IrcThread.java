@@ -101,11 +101,17 @@ public class IrcThread implements Runnable {
     private IrcParser parser;
     private Session session;
     private String nick;
+    private final Runnable onTerminated;
     
     public IrcThread(IrcParser parser, String nick, Session session, ManagedExecutorService executor) {
+        this(parser, nick, session, executor, null);
+    }
+
+    public IrcThread(IrcParser parser, String nick, Session session, ManagedExecutorService executor, Runnable onTerminated) {
         setParser(parser);
         setSession(session);
         setNick(nick);
+        this.onTerminated = onTerminated;
         task = executor.submit(this);
     }
 
@@ -121,6 +127,9 @@ public class IrcThread implements Runnable {
             handleUnexpectedException(p, ex);
         } finally {
             cleanupResources(p);
+            if (onTerminated != null) {
+                onTerminated.run();
+            }
         }
     }
     
@@ -131,7 +140,7 @@ public class IrcThread implements Runnable {
         
         String line;
         p.handshake(getNick());
-        while ((line = getParser().getIn().readLine()) != null) {
+        while ((line = p.readLine()) != null) {
             java.util.logging.Logger.getLogger(IrcThread.class.getName()).log(java.util.logging.Level.FINE, "IRC << {0}", line);
             p.parseCommands(line, getSession());
         }
