@@ -127,8 +127,10 @@
                 templateLink.href = `templates/${templateName}/style.css`;
                 templateLink.setAttribute('data-template', 'custom');
                 
-                // Insert after main style.css
-                const mainStyle = document.querySelector('link[href*="style.css"]');
+                // Insert after the last base stylesheet (design layer, bundle or main style.css)
+                const mainStyle = document.querySelector('link[href*="jwebirc3.css"]')
+                    || document.querySelector('link[href*=".bundle.min.css"]')
+                    || document.querySelector('link[href*="style.css"]');
                 if (mainStyle) {
                     mainStyle.parentNode.insertBefore(templateLink, mainStyle.nextSibling);
                 } else {

@@ -1,5 +1,5 @@
 /**
- * jwebirc 2.0 - IRC Protocol Parser Class
+ * jwebirc 3.0.0 - IRC Protocol Parser Class
  * @author Andreas Pschorn
  * @license MIT
  */

@@ -18,6 +18,9 @@
     String webchatPersistentConnection = param(ctx, "jwebirc.webchatPersistentConnection", "false");
     String webchatPersistentAccounts = param(ctx, "jwebirc.webchatPersistentAccounts", "");
     String customServersEnabled = param(ctx, "jwebirc.customServersEnabled", "false");
+    String maxServerConnections = param(ctx, "jwebirc.maxConnections", "3");
+    String maxSavedServersConfig = param(ctx, "jwebirc.maxSavedServers", "10");
+    String configuredServerProfiles = param(ctx, "jwebirc.serverProfiles", "");
     String sessionTimeout = param(ctx, "jwebirc.sessionTimeout", "500");
     String webchatHost = param(ctx, "jwebirc.webchatHost", "localhost");
     String webchatBind = param(ctx, "jwebirc.webchatBind", "");

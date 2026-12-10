@@ -14,6 +14,7 @@
         <title>404 - Page Not Found</title>
         <link rel="stylesheet" href="<%= request.getContextPath() %>/file/bootstrap/css/bootstrap.min.css">
         <link rel="stylesheet" href="<%= request.getContextPath() %>/file/style.css">
+        <link rel="stylesheet" href="<%= request.getContextPath() %>/file/jwebirc3.css">
         <% if ("true".equalsIgnoreCase((String) session.getAttribute("template_enabled"))) { %>
         <link rel="stylesheet" href="<%= request.getContextPath() %>/<%= session.getAttribute("template_css_path") %>" type="text/css" data-template="custom">
         <% } %>
@@ -29,14 +30,14 @@
                 align-items: center;
                 justify-content: center;
                 padding: var(--spacing-md);
-                background: var(--background-main);
+                background: transparent;
                 overflow-y: auto;
             }
             .error-card {
-                background: rgba(45, 45, 61, 0.95);
-                border: 1px solid rgba(88, 101, 242, 0.3);
+                background: var(--surface);
+                border: 1px solid var(--surface-border);
                 border-radius: var(--border-radius-lg);
-                box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+                box-shadow: var(--shadow-lg);
                 padding: var(--spacing-2xl);
                 width: 100%;
                 max-width: 600px;

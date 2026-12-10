@@ -1,5 +1,5 @@
 /**
- * jwebirc 2.0 - Browser Notification Manager
+ * jwebirc 3.0.0 - Browser Notification Manager
  * Handles desktop notifications for messages, highlights, and knocks
  * @author Andreas Pschorn
  * @license MIT

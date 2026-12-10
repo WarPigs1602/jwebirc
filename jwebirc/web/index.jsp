@@ -16,6 +16,50 @@
     } catch (NumberFormatException ex) {
         nickMaxLength = 15;
     }
+    int maxConnections = 3;
+    try {
+        maxConnections = Math.max(1, Math.min(10, Integer.parseInt(maxServerConnections.trim())));
+    } catch (NumberFormatException ex) {
+        application.log("Invalid jwebirc.maxConnections value; using 3.", ex);
+    }
+    int maxSavedServers = 10;
+    try {
+        maxSavedServers = Math.max(1, Math.min(100, Integer.parseInt(maxSavedServersConfig.trim())));
+    } catch (NumberFormatException ex) {
+        application.log("Invalid jwebirc.maxSavedServers value; using 10.", ex);
+    }
+    List<String[]> serverProfiles = new ArrayList<>();
+    for (String profileValue : configuredServerProfiles.split(";")) {
+        String[] parts = profileValue.trim().split("\\|", -1);
+        if (parts.length != 5 || !parts[0].matches("[A-Za-z0-9_-]{1,32}")
+                || "default".equals(parts[0]) || "custom".equals(parts[0])) {
+            if (!profileValue.isBlank()) {
+                application.log("Ignoring invalid jwebirc.serverProfiles entry.");
+            }
+            continue;
+        }
+        try {
+            CustomIrcServer profileServer = new CustomIrcServer(parts[2], parts[3], "true".equalsIgnoreCase(parts[4]));
+            String profileLabel = parts[1].replaceAll("[^\\p{L}\\p{N} ._-]", "").trim();
+            if (profileLabel.isEmpty()) {
+                throw new IllegalArgumentException("Profile name is empty");
+            }
+            serverProfiles.add(new String[] { parts[0], profileLabel, profileServer.host(),
+                String.valueOf(profileServer.port()), String.valueOf(profileServer.tls()) });
+        } catch (IllegalArgumentException ex) {
+            application.log("Ignoring invalid jwebirc.serverProfiles entry.", ex);
+        }
+    }
+    var serverProfilesJsonBuilder = jakarta.json.Json.createArrayBuilder()
+            .add(jakarta.json.Json.createObjectBuilder().add("id", "default")
+                    .add("label", ircNetworkName).add("host", webchatHost)
+                    .add("port", webchatPort).add("tls", "true".equalsIgnoreCase(webchatSsl.trim())));
+    for (String[] profile : serverProfiles) {
+        serverProfilesJsonBuilder.add(jakarta.json.Json.createObjectBuilder()
+                .add("id", profile[0]).add("label", profile[1]).add("host", profile[2])
+                .add("port", profile[3]).add("tls", Boolean.parseBoolean(profile[4])));
+    }
+    String serverProfilesJson = serverProfilesJsonBuilder.build().toString();
 
     // Persist UI language in session (supports en/de/fr/it/es/sv/pt/tr/nl)
     String uiLang = (String) session.getAttribute("ui_lang");
@@ -92,9 +136,27 @@
     session.setAttribute("ip", request.getRemoteAddr());
     session.setAttribute("forwarded_for_header", forwardedForHeader);
     session.setAttribute("forwarded_for_ips", forwardedForIps);
+    session.setAttribute("jwebirc_max_connections", maxConnections);
     String captchaError = null;
     String persistentError = null;
     String serverError = null;
+    String connectionId = request.getParameter("connectionId");
+    boolean multiConnection = connectionId != null && !connectionId.isBlank();
+    boolean invalidConnectionIdentity = false;
+    String connectionScope = "";
+    if (multiConnection) {
+        try {
+            if (!java.util.UUID.fromString(connectionId).toString().equalsIgnoreCase(connectionId)) {
+                throw new IllegalArgumentException("Invalid connection identifier");
+            }
+            connectionScope = "jwebirc.connection." + connectionId + ".";
+        } catch (IllegalArgumentException ex) {
+            serverError = uiLang.equals("de") ? "Ungültige Verbindungskennung." : "Invalid connection identifier.";
+            invalidConnectionIdentity = true;
+            connectionId = null;
+            multiConnection = false;
+        }
+    }
     String userFontSize = "14";
     String userHue = "0";
     var paramC = request.getParameter("channels");
@@ -114,6 +176,9 @@
         }
     }
     var paramConnect = request.getParameter("connect");
+    if (invalidConnectionIdentity) {
+        paramConnect = null;
+    }
     boolean connectSubmitted = paramConnect != null;
     boolean persistentRequested = "true".equals(request.getParameter("persistentConnection"));
     boolean customServerAvailable = "true".equalsIgnoreCase(customServersEnabled.trim());
@@ -123,6 +188,14 @@
         // CAPTCHA Validation
         if (captchaEnabled != null && captchaEnabled.equalsIgnoreCase("true")) {
             String captchaToken = request.getParameter("captchaToken");
+            String multiBatchId = request.getParameter("multiBatchId");
+            String multiBatchConnections = request.getParameter("multiBatchConnections");
+            int multiBatchSize = 1;
+            try {
+                multiBatchSize = Integer.parseInt(request.getParameter("multiBatchSize"));
+            } catch (NumberFormatException ignored) {
+                multiBatchSize = 1;
+            }
             String remoteIp = request.getRemoteAddr();
             
             // Get forwarded IP if applicable
@@ -163,9 +236,58 @@
                 }
             }
             
-            // Validate CAPTCHA
-            boolean captchaValid = CaptchaValidator.validate(cType, captchaToken, secretKey, 
-                                                            remoteIp, projectId, siteKey, minScore);
+            // A successful CAPTCHA authorizes only the remaining connection IDs in this
+            // short-lived, session-bound login batch.
+            boolean captchaValid = false;
+            if (multiConnection && multiBatchId != null && multiBatchId.matches("[0-9a-fA-F-]{36}")) {
+                synchronized (session) {
+                    Object storedBatch = session.getAttribute("jwebirc.multiCaptcha.batch");
+                    Object connectionValue = session.getAttribute("jwebirc.multiCaptcha.connections");
+                    Object expiryValue = session.getAttribute("jwebirc.multiCaptcha.expiry");
+                    if (multiBatchId.equals(storedBatch) && connectionValue instanceof java.util.Set<?> connectionIds
+                            && connectionIds.contains(connectionId) && expiryValue instanceof Long expiry
+                            && expiry > System.currentTimeMillis()) {
+                        captchaValid = true;
+                        connectionIds.remove(connectionId);
+                        if (connectionIds.isEmpty()) {
+                            session.removeAttribute("jwebirc.multiCaptcha.batch");
+                            session.removeAttribute("jwebirc.multiCaptcha.connections");
+                            session.removeAttribute("jwebirc.multiCaptcha.expiry");
+                        } else {
+                            session.setAttribute("jwebirc.multiCaptcha.connections", connectionIds);
+                        }
+                    }
+                }
+            }
+            if (!captchaValid) {
+                captchaValid = CaptchaValidator.validate(cType, captchaToken, secretKey,
+                        remoteIp, projectId, siteKey, minScore);
+                if (captchaValid && multiConnection && multiBatchSize > 1
+                        && multiBatchSize <= maxConnections && multiBatchId != null
+                        && multiBatchId.matches("[0-9a-fA-F-]{36}") && multiBatchConnections != null) {
+                    java.util.Set<String> authorizedConnectionIds = new java.util.HashSet<>();
+                    for (String id : multiBatchConnections.split(",")) {
+                        try {
+                            if (!java.util.UUID.fromString(id).toString().equalsIgnoreCase(id)) {
+                                authorizedConnectionIds.clear();
+                                break;
+                            }
+                            authorizedConnectionIds.add(id);
+                        } catch (IllegalArgumentException ex) {
+                            authorizedConnectionIds.clear();
+                            break;
+                        }
+                    }
+                    if (authorizedConnectionIds.size() == multiBatchSize
+                            && authorizedConnectionIds.remove(connectionId)) {
+                        synchronized (session) {
+                            session.setAttribute("jwebirc.multiCaptcha.batch", multiBatchId);
+                            session.setAttribute("jwebirc.multiCaptcha.connections", authorizedConnectionIds);
+                            session.setAttribute("jwebirc.multiCaptcha.expiry", System.currentTimeMillis() + 120000L);
+                        }
+                    }
+                }
+            }
             
             if (!captchaValid) {
                 captchaError = uiLang != null && uiLang.equalsIgnoreCase("de")
@@ -195,17 +317,58 @@
         }
     }
 
+    String selectedServerLabel = ircNetworkName;
+    String selectedServerProfile = request.getParameter("serverProfile");
+    if (paramConnect != null && selectedServerProfile != null && !selectedServerProfile.isBlank()
+            && !"default".equals(selectedServerProfile) && !"custom".equals(selectedServerProfile)) {
+        String[] selectedProfile = null;
+        for (String[] profile : serverProfiles) {
+            if (profile[0].equals(selectedServerProfile)) {
+                selectedProfile = profile;
+                break;
+            }
+        }
+        if (selectedProfile == null || customServerRequested) {
+            serverError = uiLang.equals("de") ? "Ungültiges Serverprofil." : "Invalid server profile.";
+            paramConnect = null;
+        } else {
+            selectedServerLabel = selectedProfile[1];
+            session.setAttribute(connectionScope + "webchat_host", selectedProfile[2]);
+            session.setAttribute(connectionScope + "webchat_port", selectedProfile[3]);
+            session.setAttribute(connectionScope + "webchat_ssl", selectedProfile[4]);
+            session.setAttribute(connectionScope + "webchat_server_password", "");
+            session.setAttribute(connectionScope + "webchat_mode", "");
+            session.setAttribute(connectionScope + "webchat_cgi", "");
+            session.setAttribute(connectionScope + "webchat_password", "");
+            session.setAttribute(connectionScope + "irc_websocket_url", "");
+            session.setAttribute(connectionScope + "irc_websocket_origin", "");
+        }
+    }
+    if (multiConnection && selectedServerProfile == null && !customServerRequested) {
+        serverError = uiLang.equals("de") ? "Serverprofil fehlt." : "Server profile is missing.";
+        paramConnect = null;
+    }
+    if (multiConnection && "custom".equals(selectedServerProfile) && !customServerRequested) {
+        serverError = uiLang.equals("de") ? "Benutzerdefinierter Server fehlt." : "Custom server details are missing.";
+        paramConnect = null;
+    }
+
     if (paramConnect != null && Webchat.hasPersistentSession(session.getId())) {
         persistentError = uiLang.equals("de")
                 ? "Es gibt bereits eine dauerhafte Sitzung. Öffne die Startseite erneut oder beende sie mit /quit."
                 : "A persistent session is already active. Reopen the start page or end it with /quit.";
         paramConnect = null;
-    } else if (paramConnect != null && (customServerRequested
-            || "true".equals(session.getAttribute("custom_irc_server")))
-            && Webchat.hasActiveSession(session.getId())) {
+    } else if (paramConnect != null && multiConnection
+            && Webchat.hasActiveSession(session.getId(), connectionId)) {
         serverError = uiLang.equals("de")
-                ? "Beende die bestehende IRC-Sitzung mit /quit oder warte, bis sie geschlossen ist, bevor du den Server wechselst."
-                : "End the existing IRC session with /quit or wait for it to close before changing servers.";
+                ? "Diese Serververbindung ist bereits aktiv."
+                : "This server connection is already active.";
+        paramConnect = null;
+    } else if (paramConnect != null && !multiConnection
+            && Webchat.hasAnyActiveSession(session.getId())) {
+        serverError = uiLang.equals("de")
+                ? "Beende die bestehenden IRC-Verbindungen mit /quit oder trenne sie über die Seitenleiste, bevor du eine neue Sitzung startest."
+                : "End existing IRC connections with /quit or disconnect them from the sidebar before starting another session.";
         paramConnect = null;
     } else if (paramConnect != null && persistentRequested) {
         boolean secureRequest = request.isSecure() && "POST".equalsIgnoreCase(request.getMethod())
@@ -255,15 +418,19 @@
             paramNick = storedNick != null ? storedNick : "";
             paramChannel = storedChannel != null ? storedChannel : "";
         } else {
-        session.setAttribute("custom_irc_server", Boolean.toString(selectedServer != null));
+        session.setAttribute(connectionScope + "custom_irc_server", Boolean.toString(selectedServer != null));
+        session.setAttribute(connectionScope + "server_label",
+                selectedServer != null ? selectedServer.host() + ":" + selectedServer.port() : selectedServerLabel);
+        session.setAttribute(connectionScope + "server_profile", selectedServerProfile != null ? selectedServerProfile : "default");
         if (selectedServer != null) {
-            session.setAttribute("custom_irc_host", selectedServer.host());
-            session.setAttribute("custom_irc_port", selectedServer.port());
-            session.setAttribute("custom_irc_tls", selectedServer.tls());
+            session.setAttribute(connectionScope + "custom_irc_host", selectedServer.host());
+            session.setAttribute(connectionScope + "custom_irc_port", selectedServer.port());
+            session.setAttribute(connectionScope + "custom_irc_tls", selectedServer.tls());
+            session.setAttribute(connectionScope + "webchat_server_password", "");
         } else {
-            session.removeAttribute("custom_irc_host");
-            session.removeAttribute("custom_irc_port");
-            session.removeAttribute("custom_irc_tls");
+            session.removeAttribute(connectionScope + "custom_irc_host");
+            session.removeAttribute(connectionScope + "custom_irc_port");
+            session.removeAttribute(connectionScope + "custom_irc_tls");
         }
         paramNick = request.getParameter("nick");
         if (paramNick == null) {
@@ -275,7 +442,7 @@
         if (paramNick.length() > nickMaxLength) {
             paramNick = paramNick.substring(0, nickMaxLength);
         }
-        session.setAttribute("param-nick", paramNick);
+        session.setAttribute(connectionScope + "param-nick", paramNick);
         paramChannel = request.getParameter("channel");
         if (paramChannel == null) {
             paramChannel = request.getParameter("channels");
@@ -288,7 +455,7 @@
         if (paramChannel.length() > 200) {
             paramChannel = paramChannel.substring(0, 199);
         }
-        session.setAttribute("param-channel", paramChannel);
+        session.setAttribute(connectionScope + "param-channel", paramChannel);
         
         // Handle SASL parameters
         var paramUseSasl = request.getParameter("useSasl");
@@ -297,7 +464,7 @@
         persistentConnectionEnabled = persistentRequested;
         String configuredSaslMechanism = saslMechanism != null ? saslMechanism.trim() : "PLAIN";
         String paramSaslMechanism = request.getParameter("saslMechanism");
-        if (customServerRequested && paramSaslMechanism != null && !paramSaslMechanism.isBlank()) {
+        if (paramSaslMechanism != null && !paramSaslMechanism.isBlank()) {
             configuredSaslMechanism = paramSaslMechanism.trim();
         }
         if (!"PLAIN".equalsIgnoreCase(configuredSaslMechanism)
@@ -311,22 +478,22 @@
         }
         if (!resumePersistent && paramUseSasl != null && paramUseSasl.equals("true")) {
             if (paramSaslUsername != null && !paramSaslUsername.isBlank()) {
-                session.setAttribute("sasl_username", paramSaslUsername);
+                session.setAttribute(connectionScope + "sasl_username", paramSaslUsername);
             } else {
-                session.setAttribute("sasl_username", "");
+                session.setAttribute(connectionScope + "sasl_username", "");
             }
             if (paramSaslPassword != null && !paramSaslPassword.isBlank()) {
-                session.setAttribute("sasl_password", paramSaslPassword);
+                session.setAttribute(connectionScope + "sasl_password", paramSaslPassword);
             } else {
-                session.setAttribute("sasl_password", "");
+                session.setAttribute(connectionScope + "sasl_password", "");
             }
-            session.setAttribute("sasl_mechanism", configuredSaslMechanism);
-            session.setAttribute("use_sasl", "true");
+            session.setAttribute(connectionScope + "sasl_mechanism", configuredSaslMechanism);
+            session.setAttribute(connectionScope + "use_sasl", "true");
         } else if (!resumePersistent) {
-            session.setAttribute("use_sasl", "false");
-            session.setAttribute("sasl_username", "");
-            session.setAttribute("sasl_password", "");
-            session.setAttribute("sasl_mechanism", configuredSaslMechanism);
+            session.setAttribute(connectionScope + "use_sasl", "false");
+            session.setAttribute(connectionScope + "sasl_username", "");
+            session.setAttribute(connectionScope + "sasl_password", "");
+            session.setAttribute(connectionScope + "sasl_mechanism", configuredSaslMechanism);
         }
         if (persistentConnectionEnabled && !resumePersistent) {
             session.setAttribute("webchat_original_session_timeout", session.getMaxInactiveInterval());
@@ -366,12 +533,14 @@
             <!-- Brand Section -->
             <div class="nav-brand">
                 <div class="nav-brand-icon">
-                    <i class="fas fa-server"></i>
+                    <i class="fas fa-comment-dots"></i>
                 </div>
                 <div class="nav-brand-text">
-                    <span class="nav-brand-title">jWebIRC</span>
-                    <% if ("true".equals(session.getAttribute("custom_irc_server"))) { %>
-                    <span class="nav-brand-subtitle"><%= session.getAttribute("custom_irc_host") %>:<%= session.getAttribute("custom_irc_port") %></span>
+                    <span class="nav-brand-title">jWebIRC 3</span>
+                    <% if ("true".equals(session.getAttribute(connectionScope + "custom_irc_server"))) { %>
+                    <span class="nav-brand-subtitle"><%= session.getAttribute(connectionScope + "custom_irc_host") %>:<%= session.getAttribute(connectionScope + "custom_irc_port") %></span>
+                    <% } else if (multiConnection) { %>
+                    <span class="nav-brand-subtitle"><%= session.getAttribute(connectionScope + "server_label") %></span>
                     <% } else { %>
                     <span class="nav-brand-subtitle" data-i18n="nav.channels">Channels</span>
                     <% } %>
@@ -669,10 +838,16 @@
     window.jwebircLang = "<%= uiLang %>";
     window.user = "<% out.print(paramNick); %>";
     window.chan = "<% out.print(paramChannel); %>";
-    window.jwebircChannelStorageKey = <%= "true".equals(session.getAttribute("custom_irc_server"))
-            ? "\"jwebirc_channels:custom:" + session.getAttribute("custom_irc_host") + ":"
-                + session.getAttribute("custom_irc_port") + ":" + session.getAttribute("custom_irc_tls") + "\""
-            : "\"jwebirc_channels\"" %>;
+    window.jwebircConnectionId = <%= multiConnection ? "\"" + connectionId + "\"" : "null" %>;
+    window.jwebircChannelStorageKey = <%= multiConnection
+            ? ("true".equals(session.getAttribute(connectionScope + "custom_irc_server"))
+                ? "\"jwebirc_channels:custom:" + session.getAttribute(connectionScope + "custom_irc_host") + ":"
+                    + session.getAttribute(connectionScope + "custom_irc_port") + ":" + session.getAttribute(connectionScope + "custom_irc_tls") + "\""
+                : "\"jwebirc_channels:profile:" + session.getAttribute(connectionScope + "server_profile") + "\"")
+            : ("true".equals(session.getAttribute("custom_irc_server"))
+                ? "\"jwebirc_channels:custom:" + session.getAttribute("custom_irc_host") + ":"
+                    + session.getAttribute("custom_irc_port") + ":" + session.getAttribute("custom_irc_tls") + "\""
+                : "\"jwebirc_channels\"") %>;
     window.nickMaxLength = parseInt("<%= nickMaxLength %>", 10) || 15;
     // Robust parsing to avoid JS errors if values are not literal booleans/numbers
     window.historyCommandEnabled = "<%= historyCommandEnabled %>" === "true";
@@ -865,10 +1040,37 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
     }
 %>
 
+<script>document.body.classList.add('login-page');</script>
+<nav class="login-server-sidebar" data-i18n-aria-label="nav.serverNavigation" aria-label="Server navigation">
+    <button class="login-tree-login" type="button" aria-current="page">
+        <i class="fas fa-right-to-bracket"></i> <span data-i18n="nav.login">Login</span>
+    </button>
+    <button class="login-tree-about" type="button" data-login-about>
+        <i class="fas fa-circle-info"></i> <span data-i18n="login.about">About</span>
+    </button>
+    <button class="login-tree-about" type="button" data-return-chat hidden>
+        <i class="fas fa-comments"></i> <span data-i18n="nav.returnToChat">Return to chat</span>
+    </button>
+    <button class="server-manage-button" type="button"
+            data-login-manage-servers aria-expanded="false" aria-controls="multiServerAddPanel">
+        <span data-i18n="nav.manageServers">Manage servers</span>
+        <span class="server-manage-count" data-server-selection-count>1/<%= maxConnections %></span>
+    </button>
+</nav>
+
 <div class="login-container">
+    <section class="login-hero" aria-hidden="true">
+        <div class="login-hero-mark"><i class="fas fa-comment-dots"></i></div>
+        <h1><span data-i18n="login.hero.title">Talk in real time.</span></h1>
+        <p data-i18n="login.hero.text">A fast, modern IRC client in your browser. No install, no account needed.</p>
+        <ul class="login-hero-features">
+            <li><i class="fas fa-bolt"></i><span data-i18n="login.hero.feature1">Instant WebSocket connection</span></li>
+            <li><i class="fas fa-shield-halved"></i><span data-i18n="login.hero.feature2">Encrypted with TLS and SASL support</span></li>
+            <li><i class="fas fa-palette"></i><span data-i18n="login.hero.feature3">Dark and light themes, built for mobile too</span></li>
+        </ul>
+    </section>
     <div class="login-card">
         <div class="login-header">
-            <i class="fas fa-comments fa-3x" style="color: var(--primary-color); margin-bottom: 1rem;"></i>
             <h2><%= session.getAttribute("irc_network_name") != null ? session.getAttribute("irc_network_name") : "IRC" %></h2>
             <p class="text-muted" data-i18n="login.subtitle">Join the conversation</p>
         </div>
@@ -918,18 +1120,23 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
             }
 
             let channelRestoredFromCookie = false;
+            function clearRestoredChannelForCustomServer() {
+                if (channelRestoredFromCookie) {
+                    document.getElementById('channelInput').value = '';
+                    channelRestoredFromCookie = false;
+                }
+            }
             function toggleCustomServerFields() {
                 const enabled = document.getElementById('customServer').checked;
                 document.getElementById('customServerFields').style.display = enabled ? 'block' : 'none';
-                document.getElementById('customServerHost').required = enabled;
-                document.getElementById('customServerPort').required = enabled;
+                document.getElementById('customServerHost').required = false;
+                document.getElementById('customServerPort').required = false;
                 const saslMechanismGroup = document.getElementById('saslMechanismGroup');
                 if (saslMechanismGroup) {
                     saslMechanismGroup.style.display = enabled ? 'block' : 'none';
                 }
-                if (enabled && channelRestoredFromCookie) {
-                    document.getElementById('channelInput').value = '';
-                    channelRestoredFromCookie = false;
+                if (enabled) {
+                    clearRestoredChannelForCustomServer();
                 }
             }
             
@@ -1030,6 +1237,13 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
             <% if (serverError != null) { %>
             <div class="alert alert-danger" role="alert"><%= serverError %></div>
             <% } %>
+            <div class="login-selected-servers">
+                <strong data-i18n="login.selectedServers">Selected servers</strong>
+                <div aria-live="polite">
+                    <span data-selected-server-names></span>
+                    <span data-no-selected-servers data-i18n="login.noSelectedServers" hidden>No server selected</span>
+                </div>
+            </div>
             
             <!-- Basic Information -->
             <div class="form-section">
@@ -1064,13 +1278,31 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                     <i class="fas fa-info-circle"></i> <span data-i18n="login.channelHint">Optional - leave empty to join no channel</span>
                 </div>
             </div>
+
+            <fieldset class="multi-server-selector" data-max-connections="<%= maxConnections %>"
+                      data-max-saved-servers="<%= maxSavedServers %>" hidden>
+                <legend><span data-i18n="login.selectServers">Select servers</span>
+                    <span id="serverSelectionCount">1/<%= maxConnections %></span>
+                </legend>
+                <label class="multi-server-choice">
+                    <input type="checkbox" name="serverChoice" value="default" data-server-choice="default" checked>
+                    <span><%= ircNetworkName %></span>
+                </label>
+                <% for (String[] profile : serverProfiles) { %>
+                <label class="multi-server-choice">
+                    <input type="checkbox" name="serverChoice" value="<%= profile[0] %>" data-server-choice="<%= profile[0] %>">
+                    <span><%= profile[1] %></span>
+                    <small><%= profile[2] %>:<%= profile[3] %></small>
+                </label>
+                <% } %>
+            </fieldset>
             
             <% if (customServerAvailable) { %>
-            <div class="form-section" style="margin-top: 1.5rem;">
+            <div class="form-section" id="customServerSettings" hidden style="margin-top: 1.5rem;">
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" id="customServer" name="customServer"
-                           value="true" onchange="toggleCustomServerFields()" <%= connectSubmitted && customServerRequested ? "checked" : "" %>>
-                    <label class="form-check-label" for="customServer" data-i18n="login.server.custom">Connect to another IRC server</label>
+                           value="true" data-server-choice="custom" onchange="toggleCustomServerFields()" <%= connectSubmitted && customServerRequested ? "checked" : "" %>>
+                    <label class="form-check-label" for="customServer" data-i18n="login.server.customDetails">Custom server details</label>
                 </div>
                 <div id="customServerFields" style="display: none;">
                     <div class="form-floating mb-3">
@@ -1241,9 +1473,13 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
 
 <!-- CAPTCHA JavaScript -->
 <script>
+    window.jwebircServerProfiles = <%= serverProfilesJson.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026") %>;
     const captchaEnabled = <%= (captchaEnabled != null && captchaEnabled.equalsIgnoreCase("true")) ? "true" : "false" %>;
     const captchaType = "<%= activeCaptchaType %>";
     const captchaSiteKey = "<%= activeSiteKey %>";
+    window.captchaEnabled = captchaEnabled;
+    window.captchaType = captchaType;
+    window.captchaSiteKey = captchaSiteKey;
 
     function getCaptchaTokenValue() {
         const tokenField = document.getElementById('captchaToken');
@@ -1273,6 +1509,9 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
     
     // Form submission handler
     document.getElementById('loginForm').addEventListener('submit', function(e) {
+        if (window.jwebircMultiSubmitting) {
+            return false;
+        }
         if (!captchaEnabled) {
             return true;
         }

@@ -5,7 +5,7 @@
      - META-INF/context.xml (inside WAR)
      - OR $CATALINA_BASE/conf/[enginename]/[hostname]/[appname].xml
      ============================================ -->
-<Context path="/jwebirc" reloadable="false">
+<Context path="/jwebirc3" reloadable="false">
     <!-- Prevent session persistence across restarts -->
     <Manager pathname="" />
     

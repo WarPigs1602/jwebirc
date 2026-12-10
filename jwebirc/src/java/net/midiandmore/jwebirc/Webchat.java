@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -49,6 +50,7 @@ public class Webchat {
     private static final Logger LOGGER = Logger.getLogger(Webchat.class.getName());
     private static final long DEFAULT_RECONNECT_GRACE_MS = 30000L;
     private static final Map<String, ReconnectContext> RECONNECT_CONTEXTS = new ConcurrentHashMap<>();
+    private static final Set<String> CONNECTION_RESERVATIONS = ConcurrentHashMap.newKeySet();
 
     /**
      * Jakarta Concurrency managed scheduled executor used for the reconnect grace window.
@@ -133,6 +135,34 @@ public class Webchat {
                 && (context.ircThread.getTask() == null || !context.ircThread.getTask().isDone());
     }
 
+    public static boolean hasActiveSession(String httpSessionId, String connectionId) {
+        if (httpSessionId == null || connectionId == null || !isValidConnectionId(connectionId)) {
+            return false;
+        }
+        ReconnectContext context = RECONNECT_CONTEXTS.get(httpSessionId + "::" + connectionId);
+        return context != null && context.ircThread != null
+                && (context.ircThread.getTask() == null || !context.ircThread.getTask().isDone());
+    }
+
+    public static boolean hasAnyActiveSession(String httpSessionId) {
+        if (httpSessionId == null) {
+            return false;
+        }
+        String connectionPrefix = httpSessionId + "::";
+        synchronized (CONNECTION_RESERVATIONS) {
+            return CONNECTION_RESERVATIONS.stream().anyMatch(key -> key.startsWith(connectionPrefix))
+                    || RECONNECT_CONTEXTS.containsKey(httpSessionId);
+        }
+    }
+
+    private static boolean isValidConnectionId(String connectionId) {
+        try {
+            return java.util.UUID.fromString(connectionId).toString().equalsIgnoreCase(connectionId);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
     private HttpSession httpSession;
     private Session session;
     private String cat;
@@ -167,7 +197,22 @@ public class Webchat {
             return;
         }
 
+        String connectionId = getConnectionId();
+        if (INVALID_CONNECTION_ID.equals(connectionId)) {
+            closeSessionWithError(session, "Invalid connection identifier");
+            return;
+        }
+
         String reconnectKey = getReconnectKey();
+        if (reconnectKey == null) {
+            closeSessionWithError(session, "Invalid WebSocket connection identity");
+            return;
+        }
+        int maxConnections = getMaxConnections();
+        if (!reserveConnection(reconnectKey, maxConnections)) {
+            closeSessionWithError(session, "Maximum number of IRC connections reached");
+            return;
+        }
         if (tryResumeReconnectContext(reconnectKey, session)) {
             return;
         }
@@ -175,6 +220,7 @@ public class Webchat {
         // Load configuration from HTTP session
         WebchatConfig webchatConfig = loadWebchatConfig();
         if (webchatConfig == null) {
+            releaseConnection(reconnectKey);
             closeSessionWithError(session, "Failed to load webchat configuration");
             return;
         }
@@ -187,6 +233,7 @@ public class Webchat {
         
         // Initialize IRC parser
         if (!initializeIrcParser(session, webchatConfig)) {
+            releaseConnection(reconnectKey);
             resetPersistentSessionState();
             return; // Error occurred, session closed
         }
@@ -242,6 +289,84 @@ public class Webchat {
         boolean persistent;
         boolean customServer;
     }
+
+    private static final String INVALID_CONNECTION_ID = "";
+
+    private String getConnectionId() {
+        List<String> values = map != null ? map.get("connectionId") : null;
+        if (values == null || values.isEmpty() || values.get(0) == null || values.get(0).isBlank()) {
+            return null;
+        }
+        String value = values.get(0);
+        try {
+            return java.util.UUID.fromString(value).toString().equalsIgnoreCase(value) ? value : INVALID_CONNECTION_ID;
+        } catch (IllegalArgumentException ex) {
+            return INVALID_CONNECTION_ID;
+        }
+    }
+
+    private Object getHttpAttribute(String name) {
+        HttpSession hs = getHttpSession();
+        String connectionId = getConnectionId();
+        if (hs == null) {
+            return null;
+        }
+        if (connectionId != null && !INVALID_CONNECTION_ID.equals(connectionId)) {
+            Object scoped = hs.getAttribute("jwebirc.connection." + connectionId + "." + name);
+            if (scoped != null) {
+                return scoped;
+            }
+        }
+        return hs.getAttribute(name);
+    }
+
+    private String getHttpAttributeName(String name) {
+        String connectionId = getConnectionId();
+        return connectionId != null && !INVALID_CONNECTION_ID.equals(connectionId)
+                ? "jwebirc.connection." + connectionId + "." + name
+                : name;
+    }
+
+    private int getMaxConnections() {
+        HttpSession hs = getHttpSession();
+        if (hs == null) {
+            return 3;
+        }
+        Object configured = hs.getAttribute("jwebirc_max_connections");
+        if (configured == null) {
+            return 3;
+        }
+        try {
+            return Math.max(1, Math.min(10, Integer.parseInt(configured.toString())));
+        } catch (NumberFormatException ex) {
+            LOGGER.log(Level.WARNING, "Invalid maximum IRC connection limit; using 3", ex);
+            return 3;
+        }
+    }
+
+    private boolean reserveConnection(String reconnectKey, int maximum) {
+        String reservationKey = reconnectKey;
+        if (!reconnectKey.contains("::")) {
+            reservationKey = reconnectKey + "::default";
+        }
+        String sessionPrefix = reservationKey.substring(0, reservationKey.lastIndexOf("::") + 2);
+        synchronized (CONNECTION_RESERVATIONS) {
+            if (CONNECTION_RESERVATIONS.contains(reservationKey)) {
+                return RECONNECT_CONTEXTS.containsKey(reconnectKey);
+            }
+            long reserved = CONNECTION_RESERVATIONS.stream().filter(key -> key.startsWith(sessionPrefix)).count();
+            if (reserved >= maximum) {
+                return false;
+            }
+            CONNECTION_RESERVATIONS.add(reservationKey);
+            return true;
+        }
+    }
+
+    private void releaseConnection(String reconnectKey) {
+        String reservationKey = reconnectKey.contains("::") ? reconnectKey : reconnectKey + "::default";
+        CONNECTION_RESERVATIONS.remove(reservationKey);
+    }
     
     private WebchatConfig loadWebchatConfig() {
         HttpSession hs = getHttpSession();
@@ -251,7 +376,7 @@ public class Webchat {
         }
         WebchatConfig config = new WebchatConfig();
         try {
-            Object sessionTimeoutAttr = hs.getAttribute("webchat_session_timeout");
+            Object sessionTimeoutAttr = getHttpAttribute("webchat_session_timeout");
             if (sessionTimeoutAttr != null) {
                 config.sessionTimeout = Integer.parseInt(sessionTimeoutAttr.toString());
             } else {
@@ -261,7 +386,7 @@ public class Webchat {
             LOGGER.log(Level.WARNING, "Invalid webchat session timeout, using default", ex);
             config.sessionTimeout = 300000;
         }
-        Object nickLengthAttr = hs.getAttribute("webchat_nick_length");
+        Object nickLengthAttr = getHttpAttribute("webchat_nick_length");
         config.nickLength = 15;
         if (nickLengthAttr instanceof String nickLengthValue) {
             try {
@@ -271,13 +396,13 @@ public class Webchat {
                         () -> "Ignoring invalid configured nick length: " + nickLengthValue);
             }
         }
-        config.host = (String) hs.getAttribute("webchat_host");
-        config.bind = (String) hs.getAttribute("webchat_bind");
-        config.bindIpv6 = (String) hs.getAttribute("webchat_bind_ipv6");
-        config.ircWebSocketUrl = (String) hs.getAttribute("irc_websocket_url");
-        config.ircWebSocketOrigin = (String) hs.getAttribute("irc_websocket_origin");
+        config.host = (String) getHttpAttribute("webchat_host");
+        config.bind = (String) getHttpAttribute("webchat_bind");
+        config.bindIpv6 = (String) getHttpAttribute("webchat_bind_ipv6");
+        config.ircWebSocketUrl = (String) getHttpAttribute("irc_websocket_url");
+        config.ircWebSocketOrigin = (String) getHttpAttribute("irc_websocket_origin");
         try {
-            Object portAttr = hs.getAttribute("webchat_port");
+            Object portAttr = getHttpAttribute("webchat_port");
             if (portAttr != null) {
                 config.port = Integer.parseInt(portAttr.toString());
             } else {
@@ -289,7 +414,7 @@ public class Webchat {
         }
         
         // Parse SSL flag robustly: case-insensitive, handle null, trim whitespace, and log debug info
-        Object sslAttr = hs.getAttribute("webchat_ssl");
+        Object sslAttr = getHttpAttribute("webchat_ssl");
         config.ssl = false;
         if (sslAttr != null) {
             String sslStr = sslAttr.toString().trim();
@@ -301,44 +426,44 @@ public class Webchat {
             Logger.getLogger(Webchat.class.getName()).log(Level.FINE, "SSL flag not set in session (null)");
         }
         
-        config.serverPassword = (String) hs.getAttribute("webchat_server_password");
-        config.ident = (String) hs.getAttribute("webchat_ident");
-        config.user = (String) hs.getAttribute("webchat_user");
-        config.password = (String) hs.getAttribute("webchat_password");
-        config.hostname = (String) hs.getAttribute("hostname");
-        config.ip = (String) hs.getAttribute("ip");
-        config.realname = (String) hs.getAttribute("webchat_realname");
-        config.forwardedForHeader = (String) hs.getAttribute("forwarded_for_header");
-        config.forwardedForIps = (String) hs.getAttribute("forwarded_for_ips");
-        config.webircMode = (String) hs.getAttribute("webchat_mode");
-        config.webircCgi = (String) hs.getAttribute("webchat_cgi");
-        config.hmac = (String) hs.getAttribute("hmac_temporal");
+        config.serverPassword = (String) getHttpAttribute("webchat_server_password");
+        config.ident = (String) getHttpAttribute("webchat_ident");
+        config.user = (String) getHttpAttribute("webchat_user");
+        config.password = (String) getHttpAttribute("webchat_password");
+        config.hostname = (String) getHttpAttribute("hostname");
+        config.ip = (String) getHttpAttribute("ip");
+        config.realname = (String) getHttpAttribute("webchat_realname");
+        config.forwardedForHeader = (String) getHttpAttribute("forwarded_for_header");
+        config.forwardedForIps = (String) getHttpAttribute("forwarded_for_ips");
+        config.webircMode = (String) getHttpAttribute("webchat_mode");
+        config.webircCgi = (String) getHttpAttribute("webchat_cgi");
+        config.hmac = (String) getHttpAttribute("hmac_temporal");
         
         // Parse WEBIRC :secure flag setting (defaults to true)
-        Object webircSecureAttr = hs.getAttribute("webirc_include_secure");
+        Object webircSecureAttr = getHttpAttribute("webirc_include_secure");
         config.webircIncludeSecure = true;  // Default to true
         if (webircSecureAttr != null) {
             String secureStr = webircSecureAttr.toString().trim();
             config.webircIncludeSecure = secureStr.equalsIgnoreCase("true") || secureStr.equalsIgnoreCase("1") || secureStr.equalsIgnoreCase("yes");
         }
         
-        config.useSasl = (String) hs.getAttribute("use_sasl");
-        config.saslMechanism = (String) hs.getAttribute("sasl_mechanism");
-        config.saslUsername = (String) hs.getAttribute("sasl_username");
-        config.saslPassword = (String) hs.getAttribute("sasl_password");
-        config.nick = (String) hs.getAttribute("param-nick");
-        config.channel = (String) hs.getAttribute("param-channel");
+        config.useSasl = (String) getHttpAttribute("use_sasl");
+        config.saslMechanism = (String) getHttpAttribute("sasl_mechanism");
+        config.saslUsername = (String) getHttpAttribute("sasl_username");
+        config.saslPassword = (String) getHttpAttribute("sasl_password");
+        config.nick = (String) getHttpAttribute("param-nick");
+        config.channel = (String) getHttpAttribute("param-channel");
         config.persistent = isPersistentSession();
-        config.customServer = "true".equals(hs.getAttribute("custom_irc_server"));
+        config.customServer = "true".equals(getHttpAttribute("custom_irc_server"));
         if (config.customServer) {
             String enabled = hs.getServletContext().getInitParameter("jwebirc.customServersEnabled");
             if (enabled == null || !"true".equalsIgnoreCase(enabled.trim())) {
                 LOGGER.log(Level.WARNING, "Custom IRC server requested while the feature is disabled");
                 return null;
             }
-            Object host = hs.getAttribute("custom_irc_host");
-            Object port = hs.getAttribute("custom_irc_port");
-            Object tls = hs.getAttribute("custom_irc_tls");
+            Object host = getHttpAttribute("custom_irc_host");
+            Object port = getHttpAttribute("custom_irc_port");
+            Object tls = getHttpAttribute("custom_irc_tls");
             if (!(host instanceof String) || !(port instanceof Integer) || !(tls instanceof Boolean)) {
                 LOGGER.log(Level.WARNING, "Invalid custom IRC server session configuration");
                 return null;
@@ -501,10 +626,12 @@ public class Webchat {
             return false;
         }
         try {
+            OidentdBridge bridge = OidentdBridge.from(getHttpSession().getServletContext());
+            OidentdBridge.Binding identBinding = bridge == null ? null : bridge.binding(config.ip);
             setParser(new IrcParser(config.host, config.port, config.ssl, config.serverPassword, 
                     config.ident, config.user, config.password, config.webircMode, config.webircCgi, config.hmac,
                     config.ircWebSocketUrl, config.ircWebSocketOrigin, config.customServer,
-                    config.bind, config.bindIpv6));
+                    config.bind, config.bindIpv6, identBinding));
             
             // Set WEBIRC :secure flag configuration
             getParser().setWebircIncludeSecure(config.webircIncludeSecure);
@@ -541,9 +668,9 @@ public class Webchat {
             getParser().setRealname(config.realname);
             HttpSession hs = getHttpSession();
             if (hs != null) {
-                hs.removeAttribute("sasl_password");
-                hs.removeAttribute("sasl_username");
-                hs.removeAttribute("use_sasl");
+                hs.removeAttribute(getHttpAttributeName("sasl_password"));
+                hs.removeAttribute(getHttpAttributeName("sasl_username"));
+                hs.removeAttribute(getHttpAttributeName("use_sasl"));
             }
             return true;
         } catch (IOException ex) {
@@ -588,12 +715,24 @@ public class Webchat {
                 () -> finishIrcSession(p)));
         registerReconnectContext();
         if (getIrcThread().getTask() != null && getIrcThread().getTask().isDone()) {
-            RECONNECT_CONTEXTS.values().removeIf(context -> context.parser == p);
+            RECONNECT_CONTEXTS.values().removeIf(context -> {
+                if (context.parser == p) {
+                    releaseConnection(context.key);
+                    return true;
+                }
+                return false;
+            });
         }
     }
 
     private void finishIrcSession(IrcParser parser) {
-        RECONNECT_CONTEXTS.values().removeIf(context -> context.parser == parser);
+        RECONNECT_CONTEXTS.values().removeIf(context -> {
+            if (context.parser == parser) {
+                releaseConnection(context.key);
+                return true;
+            }
+            return false;
+        });
         resetPersistentSessionState();
     }
 
@@ -664,7 +803,11 @@ public class Webchat {
             return null;
         }
         try {
-            return hs.getId();
+            String connectionId = getConnectionId();
+            if (INVALID_CONNECTION_ID.equals(connectionId)) {
+                return null;
+            }
+            return connectionId == null ? hs.getId() : hs.getId() + "::" + connectionId;
         } catch (IllegalStateException ex) {
             LOGGER.log(Level.FINE, "HTTP session already invalidated while getting reconnect key", ex);
             return null;
@@ -707,8 +850,9 @@ public class Webchat {
         synchronized (context) {
             if (context.attached && context.attachedSession != null && context.attachedSession.isOpen()) {
                 if (!context.persistent) {
-                    LOGGER.log(Level.FINE, "Reconnect context for HTTP session {0} is already attached to an open session, skipping", reconnectKey);
-                    return false;
+                    LOGGER.log(Level.FINE, "Connection {0} is already attached to an open WebSocket", reconnectKey);
+                    closeQuietly(currentSession, "IRC connection is already active");
+                    return true;
                 }
                 closeQuietly(context.attachedSession, "Session resumed in another window");
             }
@@ -836,6 +980,7 @@ public class Webchat {
                         LOGGER.log(Level.WARNING, "Error while closing expired reconnect context", ex);
                     } finally {
                         RECONNECT_CONTEXTS.remove(context.key, context);
+                        releaseConnection(context.key);
                     }
                 }
             }, graceMs, TimeUnit.MILLISECONDS);
@@ -960,6 +1105,7 @@ public class Webchat {
                 }
             }
             RECONNECT_CONTEXTS.remove(reconnectKey);
+            releaseConnection(reconnectKey);
         }
 
         try {

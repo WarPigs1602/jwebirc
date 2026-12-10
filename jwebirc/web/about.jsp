@@ -39,7 +39,7 @@
         <meta name="author" content="Andreas Pschorn">
         <meta name="description" content="<%= session.getAttribute("irc_network_description") != null ? session.getAttribute("irc_network_description") : "Web-based IRC client" %>">
         <meta name="keywords" content="<%= session.getAttribute("irc_network_keywords") != null ? session.getAttribute("irc_network_keywords") : "IRC, WebChat, Chat" %>">
-        <meta name="theme-color" content="#990000">
+        <meta name="theme-color" content="#090a16">
         
         <!-- Favicon -->
         <link rel="icon" type="image/svg+xml" href="file/logo.svg">
@@ -49,6 +49,7 @@
         <!-- Stylesheets -->
         <link rel="stylesheet" href="file/bootstrap/css/bootstrap.min.css" type="text/css">
         <link rel="stylesheet" href="file/style.css" type="text/css">
+        <link rel="stylesheet" href="file/jwebirc3.css" type="text/css">
         <% if ("true".equalsIgnoreCase((String) session.getAttribute("template_enabled"))) { %>
         <link rel="stylesheet" href="<%= session.getAttribute("template_css_path") %>" type="text/css" data-template="custom">
         <% } %>
@@ -105,6 +106,7 @@
             /* Override fixed positioning completely */
             .login-container {
                 position: static !important;
+                width: 100% !important;
                 height: auto !important;
                 min-height: 100vh !important;
                 max-height: none !important;

@@ -20,17 +20,20 @@ public final class AssetBundler {
     private static final List<Bundle> BUNDLES = List.of(
             new Bundle(BundleType.CSS, "login.bundle.min.css", List.of(
                     "file/bootstrap/css/bootstrap.min.css",
-                    "file/style.css"
+                    "file/style.css",
+                    "file/jwebirc3.css"
             )),
             new Bundle(BundleType.CSS, "chat.bundle.min.css", List.of(
                     "file/bootstrap/css/bootstrap.min.css",
-                    "file/style.css"
+                    "file/style.css",
+                    "file/jwebirc3.css"
             )),
             new Bundle(BundleType.JS, "login.bundle.min.js", List.of(
                     "file/jquery.js",
                     "file/i18n.js",
                     "file/cookie-utils.js",
                     "file/login-options.js",
+                    "file/multi-server.js",
                     "file/template-system.js"
             )),
             new Bundle(BundleType.JS, "chat-head.bundle.min.js", List.of(

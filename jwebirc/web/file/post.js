@@ -1,5 +1,5 @@
 /**
- * jwebirc 2.0 - Message Post Manager Class
+ * jwebirc 3.0.0 - Message Post Manager Class
  * @author Andreas Pschorn
  * @license MIT
  */

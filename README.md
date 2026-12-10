@@ -1,6 +1,13 @@
-# jWebIRC
+# jWebIRC 3
+
+jWebIRC 3 is a rebuild of [jWebIRC](https://github.com/WarPigs1602/jwebirc) with a completely new look ("Nocturne": glass panels, pill tabs, gradient accents, split-screen login, new dark and light themes). Server code, configuration parameters and the IRC feature set are unchanged; the Maven artifact and WAR are now named `jwebirc3`.
 
 A modern web-based IRC (Internet Relay Chat) client built with Jakarta EE, WebSockets, and Bootstrap. This application provides a user-friendly interface for connecting to IRC servers directly from your web browser.
+
+### Design layer
+
+- `jwebirc/web/file/jwebirc3.css` – the new design layer, bundled after `style.css`. All colours, radii and shadows come from CSS variables.
+- `jwebirc/web/templates/dark-theme/` and `light-theme/` – palette templates that only override those variables (see [Template System](#template-system)).
 
 ## Example Web-based IRC
 
@@ -32,10 +39,10 @@ See a live example at https://chat.midiandmore.net/?channels=dev.
 ```bash
 cd jwebirc
 mvn -f web/WEB-INF/pom.xml clean package
-# deploy target/jwebirc.war to your Jakarta EE server
+# deploy target/jwebirc3.war to your Jakarta EE server
 ```
 
-Then open: `http://localhost:8080/jwebirc/`
+Then open: `http://localhost:8080/jwebirc3/`
 
 ## Features
 
@@ -124,18 +131,16 @@ Important notes:
 - The project is currently configured with `jakarta.ee.version=11.0.0`, which matches Java 21.
 - For runtime, use a Jakarta EE 11 (Web Profile) compatible server.
 - The Maven build uses the shared Java sources from `jwebirc/src/java` and the web root from `jwebirc/web`, even though the POM itself lives in `jwebirc/web/WEB-INF`.
-- The generated Maven artifact is written to `jwebirc/target/jwebirc.war` and includes JSPs, static files, compiled classes, and resolved runtime libraries.
+- The generated Maven artifact is written to `jwebirc/target/jwebirc3.war` and includes JSPs, static files, compiled classes, and resolved runtime libraries.
 - If you need to deploy specifically to Jakarta EE 10, change `jakarta.ee.version` (and, if needed, server/IDE configuration) consistently to 10.x and re-test.
 
 ## Installation
 
-### Option A: Use Precompiled WAR (Quick Start)
+### Option A: Build the WAR
 
-Download the precompiled package:
+There is no precompiled release yet. Build `jwebirc3.war` as described in [Building from Source](#building-from-source).
 
-- https://github.com/WarPigs1602/jwebirc/releases/download/260808/jwebirc.war
-
-Deploy `jwebirc.war` to your Jakarta EE application server:
+Deploy `jwebirc3.war` to your Jakarta EE application server:
 
 - **GlassFish/Payara**: Copy to `domains/domain1/autodeploy/`
 - **TomEE**: Copy to `webapps/`
@@ -150,7 +155,7 @@ You have two ways to configure parameters such as IRC host, port, SASL, CAPTCHA,
   - Add the same `<Parameter ... />` values shown in this README
   - This keeps your settings outside the WAR and survives WAR replacement
 
-   In practice, this means the WAR stays unchanged and all environment-specific values live in the application server configuration. That is usually the better deployment model because you can replace or upgrade `jwebirc.war` without re-editing files inside the archive.
+   In practice, this means the WAR stays unchanged and all environment-specific values live in the application server configuration. That is usually the better deployment model because you can replace or upgrade `jwebirc3.war` without re-editing files inside the archive.
 
    Typical use cases for server-managed config:
 
@@ -188,22 +193,22 @@ You have two ways to configure parameters such as IRC host, port, SASL, CAPTCHA,
 
    Workflow example:
 
-   1. Deploy `jwebirc.war` unchanged.
-   2. Create `jwebirc.xml` in the server configuration.
+   1. Deploy `jwebirc3.war` unchanged.
+   2. Create `jwebirc3.xml` in the server configuration.
    3. Put your local `<Parameter ... />` values into that file.
    4. Restart or redeploy the application so the server reloads the context.
 
    If both the server-managed context and the WAR contain the same parameter name, the effective value depends on the application server and deployment model. For predictable behavior, keep production values in one place only and prefer the server-managed file.
 
 2. **Alternative (edit WAR directly):**
-  - Unpack `jwebirc.war`
+  - Unpack `jwebirc3.war`
   - Edit `META-INF/context.xml`
   - Repack and deploy the WAR again
 
 After deployment and configuration, open:
 
 ```
-http://localhost:8080/jwebirc/
+http://localhost:8080/jwebirc3/
 ```
 
 ### Option B: Build from Source
@@ -293,13 +298,13 @@ cd jwebirc
 mvn -f web/WEB-INF/pom.xml clean package
 ```
 
-This reads dependencies from `web/WEB-INF/pom.xml`, compiles sources from `src/java`, packages the web root from `web/`, and builds `target/jwebirc.war`.
+This reads dependencies from `web/WEB-INF/pom.xml`, compiles sources from `src/java`, packages the web root from `web/`, and builds `target/jwebirc3.war`.
 
 #### 4. Deploy
 
 Deploy the generated WAR file to your Jakarta EE application server:
 
-Deploy `jwebirc/target/jwebirc.war`.
+Deploy `jwebirc/target/jwebirc3.war`.
 
 - **GlassFish/Payara**: Copy to `domains/domain1/autodeploy/`
 - **TomEE**: Copy to `webapps/`
@@ -309,7 +314,7 @@ Deploy `jwebirc/target/jwebirc.war`.
 
 Open your web browser and navigate to:
 ```
-http://localhost:8080/jwebirc/
+http://localhost:8080/jwebirc3/
 ```
 
 ## Configuration (Server-Side)
@@ -349,7 +354,7 @@ Quick navigation:
 ```
 
 **SSL/TLS Connection Details:**
-- `jwebirc.webchatBind` binds outgoing default or user-selected IRC TCP/TLS connections to a local source address. `jwebirc.webchatBindIpv6` optionally overrides it for IPv6 destinations, so dual-stack deployments can specify one local IPv4 and one local IPv6 address. If the IPv6-specific value is empty, `webchatBind` is used as the fallback. Each address must be assigned to a local network interface. Leave both empty to let the operating system choose the source address. Native IRC WebSocket transport (`jwebirc.ircWebSocketUrl`) does not support either bind setting and reports that explicitly.
+- `jwebirc.webchatBind` binds outgoing default or user-selected IRC TCP/TLS connections to a local source address. `jwebirc.webchatBindIpv6` optionally overrides it for IPv6 destinations, so dual-stack deployments can specify one local IPv4 and one local IPv6 address. If the IPv6-specific value is empty, `webchatBind` is used as the fallback. Each address must be assigned to a local network interface. Leave both empty to let the operating system choose the source address. For loopback destinations, both settings are ignored and the operating system chooses the source address. Native IRC WebSocket transport (`jwebirc.ircWebSocketUrl`) does not support either bind setting and reports that explicitly.
 - When `jwebirc.webchatSsl` is `true`, all connections use SSL/TLS encryption (TLSv1.3, TLSv1.2, TLSv1.1, TLSv1)
 - SSL flag is case-insensitive and supports: `"true"`, `"1"`, `"yes"` (also handles null/whitespace safely)
 - Self-signed certificates are automatically accepted for development/private IRC servers
@@ -368,14 +373,80 @@ default remains `false` unless the deployment opts in.
 <Parameter name="jwebirc.customServersEnabled" value="true" override="false" />
 ```
 
-This is disabled by default. Each chat session connects to one server; users
-enter a hostname or IP (IPv6 without brackets), port and TLS preference. The
-last host, port and TLS choice are stored in browser localStorage without
-passwords. Saved channel lists are isolated by host, port and TLS setting, and
-the default server's remembered login channel is not applied to custom servers.
-Privileged users can also opt into a persistent connection to the chosen server;
-reopening the same browser session resumes that connection. End an existing
-connection with `/quit` (or wait until it closes) before switching servers.
+If the management panel says personal servers are disabled, check that this
+parameter is present in the context descriptor used by the running application.
+Changes to a Tomcat context require the application to be reloaded and may
+disconnect active chats.
+
+The sidebar's **Manage servers** panel is available both before login and while
+chatting; server choices are not shown in the login form. Select configured or
+personal servers there, then use the login form to connect. Each connection has
+isolated login state, channels and WebSocket/reconnect state. The login form shows
+the currently selected server names. The sidebar lists
+server connections for switching and disconnecting; channels remain in each
+chat's own tabs. Server buttons support arrow keys, Home and End for keyboard
+navigation. Opening About inside the sidebar hub keeps active chats
+connected; the server list remains available there. About also
+opens in the same frame layout from the login page.
+Changing the interface language updates the server panel and all open chat
+connections without reconnecting or clearing unfinished server settings.
+The same panel shows connected servers and the connection limit, allows
+individual disconnections and can connect selected servers during a chat.
+Adding connections leaves existing chats connected. Configured server profiles
+remain read-only.
+
+Use **Login settings** on any server to set its own nickname, initial channels,
+SASL mechanism and credentials. A blank nickname uses the login form; an empty
+channel joins none. Servers without individual settings use the login form.
+Individual settings are tied to the server's address, port and TLS setting, so
+changing the destination requires configuring them again. If SASL is disabled
+by the administrator, it cannot be enabled through these settings.
+
+**Warning:** individual SASL passwords are stored unencrypted in browser local
+storage and can be read by scripts on the same origin or anyone with access to
+the browser profile. Use only a trusted browser and HTTPS. Clear the server's
+login settings or browser site data to remove them. Credentials are sent only
+when connecting to the corresponding server; plain TCP does not protect them.
+
+The maximum number of concurrent connections defaults to 3 and can be set from
+1 to 10:
+
+```xml
+<Parameter name="jwebirc.maxConnections" value="3" override="false" />
+```
+
+Additional administrator-managed profiles are optional. Define them as
+semicolon-separated `id|label|hostname|port|tls` entries; IDs may contain only
+letters, digits, `_` and `-`. For example:
+
+```xml
+<Parameter name="jwebirc.serverProfiles"
+           value="libera|Libera Chat|irc.libera.chat|6697|true;oftc|OFTC|irc.oftc.net|6697|true"
+           override="false" />
+```
+
+The default server is always available as the first profile. When
+`jwebirc.customServersEnabled` is enabled, users can save, edit, delete and
+select personal servers in the same panel. Saving does not connect a server;
+disconnect before editing or deleting a connected personal server. Names,
+hosts, ports and TLS preferences are stored in the browser's local storage,
+without passwords. Clearing browser data removes these entries. Custom hosts
+must resolve to public addresses and are still validated by the server.
+Configured profiles are administrator-trusted and may use deployment-internal
+addresses. A previously saved single custom server is imported into the new
+list when that list is first created.
+
+Up to 10 personal servers can be saved by default, separately from the active
+connection limit. Set `jwebirc.maxSavedServers` to a value from 1 to 100 to
+change the browser-side storage limit. This limit does not count administrator
+profiles and is not a server-side security restriction.
+
+```xml
+<Parameter name="jwebirc.maxSavedServers" value="10" override="false" />
+```
+
+Privileged persistent connections remain limited to one default or custom
+server at a time; they cannot be combined with the multi-server tree.
 
 Custom servers use TCP only, even when the default server uses IRC WebSockets.
 TLS is enabled by default for a new selection and verifies the certificate and
@@ -439,16 +510,6 @@ the server certificate. For example, `wss://localhost:6444` requires `localhost`
 in the certificate; otherwise use a matching hostname that resolves from the
 Tomcat host. The Origin header is separate and does not change TLS hostname
 verification. Do not disable certificate or hostname verification.
-
-To run the transport and TCP regression tests on Windows after building the WAR:
-
-```powershell
-$api = "$env:USERPROFILE\.m2\repository\jakarta\platform\jakarta.jakartaee-web-api\11.0.0\jakarta.jakartaee-web-api-11.0.0.jar"
-$cp = "jwebirc\target\classes;jwebirc\target\jwebirc\WEB-INF\lib\*;$api"
-New-Item -ItemType Directory -Force jwebirc\target\test-classes | Out-Null
-javac -encoding UTF-8 -cp $cp -d jwebirc\target\test-classes jwebirc\test\net\midiandmore\jwebirc\IrcWebSocketTest.java
-java -cp "jwebirc\target\test-classes;$cp" net.midiandmore.jwebirc.IrcWebSocketTest
-```
 
 ### Session Configuration
 
@@ -528,8 +589,97 @@ For proper IP forwarding to IRC servers using WEBIRC gateway protocol (RFC 7194)
 
 ### Authentication Configuration
 
-The SASL mechanism is configured server-side only via `jwebirc.saslMechanism`.
-It is not selectable in the login form.
+### Optional oidentd integration (Linux)
+
+For direct TCP/TLS IRC connections, jWebIRC can manage a dedicated
+`.oidentd.conf` with a stable pseudonym derived from each client's IP address.
+This feature is disabled by default and requires oidentd on the same host as
+Tomcat. It does not use oidentd forwarding. IRC-over-WebSocket transport is not
+supported when this feature is enabled.
+
+Generate a random key once and store it securely outside the web application.
+The Base64-decoded key must be at least 32 bytes. Keep it stable across restarts;
+changing it changes all pseudonyms. Do not commit the key or put it in the WAR.
+Enable the integration in the external Tomcat context configuration, enter the
+Base64 key there and set the path to the Tomcat account's home directory as
+known to oidentd:
+
+```xml
+<Parameter name="jwebirc.oidentdEnabled" value="true" override="false" />
+<Parameter name="jwebirc.oidentdKey" value="REPLACE_WITH_BASE64_KEY" override="false" />
+<Parameter name="jwebirc.oidentdConfigPath" value="/var/lib/tomcat/.oidentd.conf" override="false" />
+```
+
+Restrict access to the external context file because it contains the secret.
+Alternatively omit `jwebirc.oidentdKey` and set the Tomcat process environment
+variable `JWEBIRC_OIDENTD_KEY`. If both are set, the context parameter takes
+precedence; an empty or invalid configured key is an error.
+
+If the path is omitted, `${user.home}/.oidentd.conf` is used. It must be an
+absolute path to the `.oidentd.conf` that oidentd reads for the Tomcat account.
+The account must be dedicated to this application: the file and its contents
+are managed exclusively by jWebIRC. Create it beforehand with exactly these
+two lines:
+
+```text
+# Managed by jWebIRC. Do not edit.
+global { hide }
+```
+
+Windows line endings and a missing final newline are accepted. The parameter
+name is `jwebirc.oidentdConfigPath`, not `jwebirc.oidentdConfigFile`.
+
+The file must be a regular file owned by the Tomcat account, writable by that
+account and readable by the oidentd process; its parent directory must be
+traversable by oidentd and writable by Tomcat. Use ordinary POSIX owner/group
+permissions rather than extended ACLs, which are not preserved when the file
+is atomically replaced. The Tomcat account must be permitted to set the file's
+group on newly created files. Do not replace an existing configuration: back
+it up and use a dedicated service account instead. oidentd may prefer
+`~/.config/oidentd.conf` over `~/.oidentd.conf`; ensure no such competing file
+is selected.
+
+Configure oidentd to allow that account to spoof and hide replies. For example,
+replace `tomcat` with the actual dedicated service account in
+`/etc/oidentd.conf`:
+
+```text
+user "tomcat" {
+    default {
+        allow spoof
+        allow hide
+    }
+}
+```
+
+For IRC servers using a port below 1024, `allow spoof_privport` is also needed.
+Reload oidentd after changing its system configuration and ensure TCP port 113
+is reachable by the IRC server. User configuration changes are read by oidentd
+on each lookup. jWebIRC uses an adjacent `.oidentd.conf.jwebirc.lock` to prevent
+multiple jWebIRC instances from managing the same file, and refuses unmanaged
+files or external changes. It adds a rule before each TCP connection, removes
+it on disconnect, and clears stale managed rules at startup. After a crash,
+stale rules can remain until restart; use a dedicated account with no unrelated
+connections. If file updates fail, inspect and safely repair the configuration
+before reconnecting. oidentd must identify the outbound connection owner; NAT
+and container isolation may require additional host configuration. Test the
+actual deployment with oidentd.
+
+The ident is `i` followed by 12 Base32 characters from HMAC-SHA-256 of the
+normalized client IP (60 bits). It is pseudonymous, not reversible encryption:
+it can correlate connections from the same IP, shared IPs share a pseudonym,
+and collisions are possible. IRC networks may truncate or reject long idents.
+For reverse proxies, configure `jwebirc.forwardedForHeader` and
+`jwebirc.forwardedForIps` correctly so only trusted proxies supply the client
+IP. WEBIRC remains unchanged and may still disclose the real IP to the IRC
+server. When oidentd is missing or misconfigured, the IRC server may see a
+different ident; enabling the bridge alone does not verify oidentd operation.
+
+### SASL configuration
+
+`jwebirc.saslMechanism` sets the default SASL mechanism. When SASL is enabled,
+users can override it for each server in **Login settings**. The login form also
+offers a mechanism choice for personal servers without individual settings.
 
 ```xml
 <!-- Enable/disable SASL authentication -->
@@ -957,7 +1107,7 @@ Access customization options via the **⚙️ Settings** button:
 ### Chat Features
 1. **Connect**: Enter your nickname and optional SASL credentials
   The nickname field is limited by the server-side `jwebirc.webchatNickLength` setting.
-2. **SASL Mechanism**: Uses the server-side configured value (`jwebirc.saslMechanism`)
+2. **SASL Mechanism**: Uses the server's individual setting when present, or the configured default (`jwebirc.saslMechanism`)
 3. **Join Channels**: Use `/join #channelname`
 4. **Send Messages**: Type message and press Enter
 5. **Private Messages**: Click on a username

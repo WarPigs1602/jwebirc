@@ -51,6 +51,10 @@ public final class CustomIrcServer {
     }
 
     Socket connect(String bindAddress, String bindIpv6) throws IOException {
+        return connect(bindAddress, bindIpv6, null);
+    }
+
+    Socket connect(String bindAddress, String bindIpv6, OidentdBridge.Binding ident) throws IOException {
         InetAddress[] addresses = InetAddress.getAllByName(host);
         validateAddresses(addresses);
         IOException failure = null;
@@ -64,7 +68,7 @@ public final class CustomIrcServer {
             hasCompatibleAddress = true;
             Socket socket = null;
             try {
-                socket = SocketConnector.connect(address, port, localAddress);
+                socket = SocketConnector.connect(address, port, localAddress, ident);
                 if (!tls) {
                     return socket;
                 }
@@ -78,6 +82,9 @@ public final class CustomIrcServer {
                 secure.setSoTimeout(0);
                 return secure;
             } catch (IOException ex) {
+                if (ident != null) {
+                    ident.close();
+                }
                 if (socket != null) {
                     try {
                         socket.close();

@@ -61,7 +61,7 @@
         <!-- Meta Tags -->
         <meta name="author" content="Andreas Pschorn">
         <meta name="description" content="<%= session.getAttribute("irc_network_description") != null ? session.getAttribute("irc_network_description") : "Web-based IRC client" %>">
-        <meta name="theme-color" content="#990000">
+        <meta name="theme-color" content="#090a16">
         
         <!-- Favicon -->
         <link rel="icon" type="image/svg+xml" href="file/logo.svg">
@@ -74,6 +74,7 @@
         <% } else { %>
         <link rel="stylesheet" href="file/bootstrap/css/bootstrap.min.css" type="text/css">
         <link rel="stylesheet" href="file/style.css" type="text/css">
+        <link rel="stylesheet" href="file/jwebirc3.css" type="text/css">
         <% } %>
         <% if (useTemplate) { %>
         <!-- Template System: Custom Theme -->
@@ -100,6 +101,7 @@
         <script src="file/i18n.js"></script>
         <script src="file/cookie-utils.js"></script>
         <script src="file/login-options.js"></script>
+        <script src="file/multi-server.js"></script>
         <script src="file/template-system.js"></script>
         <% } %>
         <%@include file="plugin-head.jsp"%>

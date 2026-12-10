@@ -60,7 +60,7 @@
         <meta name="description" content="<%= session.getAttribute("irc_network_description") != null ? session.getAttribute("irc_network_description") : "Modern web-based IRC client" %>">
         <meta name="keywords" content="<%= session.getAttribute("irc_network_keywords") != null ? session.getAttribute("irc_network_keywords") : "IRC, WebChat, Chat, Internet Relay Chat" %>">
         <meta name="application-name" content="<%= session.getAttribute("webchat_name") != null ? session.getAttribute("webchat_name") : "jWebIRC" %>">
-        <meta name="theme-color" content="#990000">
+        <meta name="theme-color" content="#090a16">
         
         <!-- Open Graph / Social Media -->
         <meta property="og:type" content="website">
@@ -79,6 +79,7 @@
         <% } else { %>
         <link rel="stylesheet" href="file/bootstrap/css/bootstrap.min.css" type="text/css">
         <link rel="stylesheet" media="screen" href="file/style.css" type="text/css">
+        <link rel="stylesheet" media="screen" href="file/jwebirc3.css" type="text/css">
         <% } %>
         <% if ("true".equalsIgnoreCase((String) session.getAttribute("template_enabled"))) { %>
         <link rel="stylesheet" href="<%= session.getAttribute("template_css_path") %>" type="text/css" data-template="custom">

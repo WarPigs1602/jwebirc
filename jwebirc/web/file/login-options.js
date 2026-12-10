@@ -1,5 +1,5 @@
 /**
- * jwebirc 2.0 - Login Page Options Manager
+ * jwebirc 3.0.0 - Login Page Options Manager
  * Handles UI preferences on login page (font size, hue)
  * Settings are stored in localStorage and can be accessed via URL parameters
  * @author Andreas Pschorn

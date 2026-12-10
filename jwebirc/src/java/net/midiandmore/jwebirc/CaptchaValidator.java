@@ -251,7 +251,7 @@ public class CaptchaValidator {
         
         conn.setRequestMethod("POST");
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-        conn.setRequestProperty("User-Agent", "jwebirc/1.0");
+        conn.setRequestProperty("User-Agent", "jwebirc/3.0.0");
         conn.setDoOutput(true);
         
         try (DataOutputStream wr = new DataOutputStream(conn.getOutputStream())) {
@@ -287,7 +287,7 @@ public class CaptchaValidator {
         
         conn.setRequestMethod("POST");
         conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("User-Agent", "jwebirc/1.0");
+        conn.setRequestProperty("User-Agent", "jwebirc/3.0.0");
         conn.setDoOutput(true);
         
         try (DataOutputStream wr = new DataOutputStream(conn.getOutputStream())) {

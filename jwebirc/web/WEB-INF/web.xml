@@ -5,11 +5,14 @@
          xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee 
          https://jakarta.ee/xml/ns/jakartaee/web-app_6_1.xsd">
     
-    <display-name>jWebIRC - MidiAndMore IRC Client</display-name>
-    <description>Web-based IRC client for the MidiAndMore.Net IRC Network</description>
+    <display-name>jWebIRC 3 - Web IRC Client</display-name>
+    <description>Web-based IRC client with the Nocturne design</description>
 
     <listener>
         <listener-class>net.midiandmore.jwebirc.ConcurrencyBootstrap</listener-class>
+    </listener>
+    <listener>
+        <listener-class>net.midiandmore.jwebirc.OidentdBridge</listener-class>
     </listener>
 
 
@@ -64,19 +67,6 @@
         <welcome-file>index.jsp</welcome-file>
         <welcome-file>index.html</welcome-file>
     </welcome-file-list>
-    
-    <!-- Servlet Definitions -->
-    <servlet>
-        <servlet-name>Register</servlet-name>
-        <servlet-class>net.midiandmore.community.Register</servlet-class>
-        <load-on-startup>1</load-on-startup>
-        <async-supported>true</async-supported>
-    </servlet>
-    
-    <servlet-mapping>
-        <servlet-name>Register</servlet-name>
-        <url-pattern>/Register</url-pattern>
-    </servlet-mapping>
     
     <!-- MIME Type Mappings -->
     <mime-mapping>

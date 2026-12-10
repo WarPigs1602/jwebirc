@@ -405,6 +405,14 @@ public class IrcParser {
     }
 
     protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin, boolean customServer, String bind, String bindIpv6) throws IOException {
+        this(host, port, ssl, serverPassword, ident, user, password, mode, cgi, hmacTemporal,
+                webSocketUrl, webSocketOrigin, customServer, bind, bindIpv6, null);
+    }
+
+    private OidentdBridge.Binding identBinding;
+
+    protected IrcParser(String host, int port, boolean ssl, String serverPassword, String ident, String user, String password, String mode, String cgi, String hmacTemporal, String webSocketUrl, String webSocketOrigin, boolean customServer, String bind, String bindIpv6, OidentdBridge.Binding identBinding) throws IOException {
+        this.identBinding = identBinding;
         setHmacTemporal(Long.parseLong(hmacTemporal));
         setMode(mode);
         setCgi(cgi);
@@ -420,6 +428,9 @@ public class IrcParser {
         setPassword(password);
         
         if (webSocketUrl != null && !webSocketUrl.isBlank()) {
+            if (identBinding != null) {
+                throw new IOException("oidentd is not supported with the IRC WebSocket transport");
+            }
             if ((bind != null && !bind.isBlank()) || (bindIpv6 != null && !bindIpv6.isBlank())) {
                 throw new IOException("jwebirc.webchatBind and jwebirc.webchatBindIpv6 are not supported with the IRC WebSocket transport");
             }
@@ -432,7 +443,7 @@ public class IrcParser {
         try {
             if (customServer) {
                 connectedSocket = new CustomIrcServer(host, Integer.toString(port), ssl)
-                        .connect(getBind(), bindIpv6);
+                        .connect(getBind(), bindIpv6, identBinding);
             } else if (ssl) {
                 connectedSocket = createSSLSocket(host, port);
             } else {
@@ -445,6 +456,7 @@ public class IrcParser {
         } catch (IOException e) {
             // Cleanup on error
             closeSocketSafely(connectedSocket);
+            if (identBinding != null) identBinding.close();
             throw e;
         }
     }
@@ -525,6 +537,7 @@ public class IrcParser {
             Logger.getLogger(IrcParser.class.getName()).log(Level.SEVERE, "SSL Error Details: " + e.getClass().getName() + ": " + e.getMessage(), e);
             // Clean up partial connection
             closeSocketSafely(plainSocket);
+            if (identBinding != null) identBinding.close();
             throw new IOException("SSL connection failed: " + e.getMessage(), e);
         }
     }
@@ -533,7 +546,7 @@ public class IrcParser {
         String localBind = getBind();
         if ((localBind == null || localBind.isBlank())
                 && (bindIpv6 == null || bindIpv6.isBlank())) {
-            return SocketConnector.connect(InetAddress.getByName(host), port, null);
+            return SocketConnector.connect(InetAddress.getByName(host), port, null, identBinding);
         }
 
         InetAddress[] remoteAddresses = InetAddress.getAllByName(host);
@@ -547,7 +560,7 @@ public class IrcParser {
             }
             hasCompatibleAddress = true;
             try {
-                return SocketConnector.connect(remoteAddress, port, localAddress);
+                return SocketConnector.connect(remoteAddress, port, localAddress, identBinding);
             } catch (IOException ex) {
                 lastFailure = ex;
             }
@@ -1575,7 +1588,7 @@ public class IrcParser {
     private String generateCtcpResponse(CtcpRequest request) {
         switch (request.command) {
             case "VERSION":
-                return "jwebirc 2.0 - Java WebSocket IRC Client";
+                return "jwebirc 3.0.0 - Java WebSocket IRC Client";
                 
             case "TIME":
                 return new java.text.SimpleDateFormat("EEE MMM dd HH:mm:ss yyyy", java.util.Locale.ENGLISH)
@@ -1699,6 +1712,10 @@ public class IrcParser {
             } finally {
                 socket = null;
             }
+        }
+        if (identBinding != null) {
+            identBinding.close();
+            identBinding = null;
         }
     }
 

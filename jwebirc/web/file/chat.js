@@ -1,5 +1,5 @@
 /**
- * jwebirc 2.0 - Modern IRC Web Client
+ * jwebirc 3.0.0 - Modern IRC Web Client
  * Main Chat Manager Class
  * @author Andreas Pschorn
  * @license MIT
@@ -650,6 +650,9 @@ class ChatManager {
         const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = new URL('Webchat', window.location.href);
         wsUrl.protocol = wsProtocol;
+        if (window.jwebircConnectionId) {
+            wsUrl.searchParams.set('connectionId', window.jwebircConnectionId);
+        }
         if (this.reconnectInProgress) {
             // The page keeps its state across an automatic reconnect: only missed lines are needed.
             wsUrl.searchParams.set('replay', 'missed');
@@ -978,7 +981,7 @@ class ChatManager {
         window.onbeforeunload = () => "WarnOnClose";
         
         this.addPage('Status', 'status', true);
-        this.parsePage(this.getTimestamp() + " jwebirc 2.0\n");
+        this.parsePage(this.getTimestamp() + " jwebirc 3.0.0\n");
         this.parsePage(this.getTimestamp() + " &copy; 2024-2026 by Andreas Pschorn\n");
         this.parsePage(this.getTimestamp() + " <a href=\"https://github.com/WarPigs1602/jwebirc\" target=\"_blank\">https://github.com/WarPigs1602/jwebirc</a>\n");
         const mitLicense = this.buildI18nSpan('chat.license', 'Licensed under the MIT License');
