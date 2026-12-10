@@ -1527,6 +1527,7 @@ nv.highlighted:not(.unread)::after {
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace,
                  'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
                  'Twitter Color Emoji';
+    font-variant-ligatures: none;
     font-size: 0.95rem;
     line-height: 1.6;
     color: var(--text-primary);
