@@ -22,6 +22,7 @@ class ChatManager {
         this.userColor = null;
         this.activeTemplate = null;
         this.socket = null;
+        this.windowRenderRaf = null;
         this.login = true;
         this.highlight = false;
         this.keepAliveInterval = null; // Keep-alive timer
@@ -747,7 +748,7 @@ class ChatManager {
                     console.error('[WebSocket] Server error:', message);
                     const connErr = this.buildI18nSpan('chat.connectionError', 'Error');
                     this.parsePage(this.getTimestamp() + " <span style=\"color: #ff0000\">==</span> " + connErr + ": " + message + "\n");
-                    this.addWindow();
+                    this.scheduleWindowUpdate();
                 } else if (category === "chat") {
                     if (message !== "Ping? Pong!") {
                         // Filter out PING/PONG messages (keep-alive) - process silently
@@ -769,19 +770,19 @@ class ChatManager {
                             console.warn('[WebSocket] IRC Parser not initialized, displaying raw message');
                             this.parsePage(this.getTimestamp() + " " + message + "\n");
                         }
-                        this.addWindow();
+                        this.scheduleWindowUpdate();
                     }
                 } else {
                     console.warn('[WebSocket] Unknown category:', category);
                     const unknownCat = this.buildI18nSpan('chat.unknownCategory', 'Unknown category');
                     this.parsePage(this.getTimestamp() + " <span style=\"color: #ff0000\">==</span> " + unknownCat + ": " + category + "\n");
-                    this.addWindow();
+                    this.scheduleWindowUpdate();
                 }
             } catch (error) {
                 console.error('[WebSocket] Error parsing message:', error, messageEvent.data);
                 const parseErr = this.buildI18nSpan('chat.errorParsing', 'Error parsing server message');
                 this.parsePage(this.getTimestamp() + " <span style=\"color: #ff0000\">==</span> " + parseErr + ": " + error.message + "\n");
-                this.addWindow();
+                this.scheduleWindowUpdate();
             }
         };
     }
@@ -2040,7 +2041,7 @@ class ChatManager {
         return false;
     }
     
-    addNick(channel, nick, host, color, isAway = false) {
+    addNick(channel, nick, host, color, isAway = false, render = true) {
         this.channels.forEach(elem => {
             if (elem.page.toLowerCase() === channel.toLowerCase()) {
                 if (elem.nicks.length === 0) color = this.userColor;
@@ -2077,8 +2078,16 @@ class ChatManager {
             }
         });
         
-        this.sortStatus(channel);
-        this.renderUserlist(channel);
+        if (render) {
+            this.sortStatus(channel);
+            this.renderUserlist(channel);
+        }
+    }
+
+    addNicks(channel, nicks) {
+        nicks.forEach(({ nick, host, color, isAway }) => {
+            this.addNick(channel, nick, host, color, isAway, false);
+        });
     }
     
     getNickColor(nick) {
@@ -2561,6 +2570,7 @@ class ChatManager {
                 const doc = document.createElement('div');
                 doc.className = 'user-list';
                 doc.setAttribute('role', 'list');
+                const entries = [];
                 
                 elem.nicks.forEach(nick => {
                     const nickParts = this.extractNickParts(nick.nick);
@@ -2592,8 +2602,9 @@ class ChatManager {
                     }
                     const tooltip = tooltipParts.length > 0 ? ` title="${this.escapeAttribute(tooltipParts.join(' | '))}"` : '';
                     
-                     doc.innerHTML += `<div class="nick-entry${awayClass}" role="listitem" data-nick="${this.escapeAttribute(displayNick)}" style="color: ${nick.color};"${tooltip}>${statusHtml}<span class="nick-name">${this.escapeHtml(displayNick)}</span></div>`;
+                     entries.push(`<div class="nick-entry${awayClass}" role="listitem" data-nick="${this.escapeAttribute(displayNick)}" style="color: ${nick.color};"${tooltip}>${statusHtml}<span class="nick-name">${this.escapeHtml(displayNick)}</span></div>`);
                 });
+                doc.innerHTML = entries.join('');
                 
                 while (this.right.firstChild) {
                     this.right.removeChild(this.right.firstChild);
@@ -3205,7 +3216,7 @@ class ChatManager {
                 }
                 
                 // Add line break
-                elem.elem.innerHTML += parsed.trimEnd() + "<br>";
+                elem.elem.insertAdjacentHTML('beforeend', parsed.trimEnd() + "<br>");
                 return;
             }
         }
@@ -3230,9 +3241,9 @@ class ChatManager {
                 this.highlight = false;
             }
             
-            // Only add to innerHTML if there's actual visible content
+            // Only append lines that contain visible content
             if (this.hasVisibleText(parsed)) {
-                elem.elem.innerHTML += parsed.trimEnd() + "<br>";
+                elem.elem.insertAdjacentHTML('beforeend', parsed.trimEnd() + "<br>");
             }
         }
     }
@@ -3314,6 +3325,16 @@ class ChatManager {
             });
         }
     }
+
+    scheduleWindowUpdate() {
+        if (this.windowRenderRaf !== null) {
+            return;
+        }
+        this.windowRenderRaf = requestAnimationFrame(() => {
+            this.windowRenderRaf = null;
+            this.addWindow();
+        });
+    }
     
     getDate(date) {
         return new Date(date).toLocaleString();
@@ -3341,6 +3362,9 @@ class ChatManager {
         }
 
         this.activeWindow = win;
+        if (window.postManager && window.postManager.messageInput) {
+            window.postManager.messageInput.focus();
+        }
         this.clearTabHighlight(win); // Remove highlight when tab is activated
         this.addWindow();
         this.renderTopic(win); // Update topic for new channel
@@ -3349,11 +3373,6 @@ class ChatManager {
         
         // Recompute layout (grid + visibility) for the new window type
         this.applyLayoutPreferences();
-        
-        // Set focus to the message input field
-        if (window.postManager && window.postManager.messageInput) {
-            window.postManager.messageInput.focus();
-        }
     }
     
     getActiveWindow() {

@@ -471,7 +471,7 @@ class IRCParser {
                 const channel = params[2];
                 const nickList = params[3] || '';
                 
-                // Split the nick list by spaces and add each nick
+                const channelNicks = [];
                 const nicks = nickList.trim().split(/\s+/);
                 for (const rawNick of nicks) {
                     if (rawNick.length > 0) {
@@ -491,8 +491,15 @@ class IRCParser {
                         }
 
                         const displayNick = statusPrefix + nickToken;
-                        this.chatManager.addNick(channel, displayNick, hostMask, this.chatManager.getNickColor(nickToken));
+                        channelNicks.push({
+                            nick: displayNick,
+                            host: hostMask,
+                            color: this.chatManager.getNickColor(nickToken)
+                        });
                     }
+                }
+                if (channelNicks.length > 0) {
+                    this.chatManager.addNicks(channel, channelNicks);
                 }
                 return null;
                 
@@ -794,6 +801,10 @@ class IRCParser {
                     this.chatManager.userColor = this.chatManager.getNickColor(window.user);
                 }
                 this.output = "Status";
+                this.hideLoadingScreen();
+                if (window.postManager && window.postManager.messageInput) {
+                    window.postManager.messageInput.focus();
+                }
                 return " <span style=\"color: #ff0000\">==</span> " + this.i18nSpan('chat.signedOn', 'Signed on!');
                 
             case "375": // MOTD start
