@@ -46,6 +46,19 @@
     <Parameter name="jwebirc.ircNetworkName" value="jWebIRC" override="false"/>
     <Parameter name="jwebirc.ircNetworkDescription" value="Modern web-based IRC client" override="false"/>
     <Parameter name="jwebirc.ircNetworkKeywords" value="IRC, WebChat, Chat, Internet Relay Chat, jWebIRC" override="false"/>
+
+    <!-- ============================================
+         SERVER SELECTION
+         ============================================ -->
+
+    <!-- Concurrent IRC connections: 1 to 10 -->
+    <Parameter name="jwebirc.maxConnections" value="3" override="false"/>
+    <!-- Personal servers stored per browser: 1 to 100 -->
+    <Parameter name="jwebirc.maxSavedServers" value="10" override="false"/>
+    <!-- Optional profiles: id|label|host|port|tls, separated by semicolons -->
+    <Parameter name="jwebirc.serverProfiles" value="" override="false"/>
+    <!-- Enable server selection and personal IRC servers; false uses the default server -->
+    <Parameter name="jwebirc.customServersEnabled" value="false" override="false"/>
     
     <!-- ============================================
          PROXY / REVERSE PROXY CONFIGURATION
@@ -61,6 +74,16 @@
     <Parameter name="jwebirc.hmacTemporal" value="1337" override="false"/>
     <!-- Include :secure flag in WEBIRC command when TLS/SSL is active (RFC 7194) -->
     <Parameter name="jwebirc.webircIncludeSecure" value="true" override="false"/>
+
+    <!-- Optional Linux oidentd integration. See README for required setup. -->
+    <Parameter name="jwebirc.oidentdEnabled" value="false" override="false"/>
+    <!-- Absolute path to .oidentd.conf; empty uses ${user.home}/.oidentd.conf -->
+    <Parameter name="jwebirc.oidentdConfigPath" value="" override="false"/>
+    <!-- Set JWEBIRC_OIDENTD_KEY in the process environment, or define the
+         Base64 key in an external Tomcat context. Do not put keys in the WAR.
+         Leave this parameter absent when using the environment variable:
+    <Parameter name="jwebirc.oidentdKey" value="REPLACE_WITH_BASE64_KEY" override="false"/>
+    -->
     
     <!-- ============================================
          AUTHENTICATION
@@ -70,6 +93,10 @@
     <Parameter name="jwebirc.saslEnabled" value="true" override="false"/>
      <!-- SASL Mechanism: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512 -->
      <Parameter name="jwebirc.saslMechanism" value="PLAIN" override="false"/>
+     <!-- Optional services login (e.g. /msg NickServ IDENTIFY) that REPLACES SASL when true.
+          Placeholders: %ACCOUNT% (defaults to nick), %PASSWORD%, %NICK% -->
+     <Parameter name="jwebirc.serviceLoginEnabled" value="false" override="false"/>
+     <Parameter name="jwebirc.serviceLoginCommand" value="/msg NickServ IDENTIFY %ACCOUNT% %PASSWORD%" override="false"/>
      <!-- Allow only preconfigured privileged accounts to opt in to persistent mode.
           Accounts are independent of IRC SASL. HTTPS is required. End with /QUIT.
           Configure semicolon-separated name:salt:hash entries; see README for generation. -->

@@ -102,6 +102,8 @@
             persistentConnectionAvailable = false;
         }
     }
+    boolean serviceLoginActive = "true".equalsIgnoreCase(serviceLoginEnabled.trim());
+    boolean accountLoginAvailable = serviceLoginActive || (saslEnabled != null && saslEnabled.equalsIgnoreCase("true"));
     var nick = (String) session.getAttribute("nick");
     session.setAttribute("webchat_session_timout", webchatSessionTimeout);
     session.setAttribute("webchat_reconnect_grace_ms", webchatReconnectGraceMs);
@@ -476,7 +478,19 @@
         if (!resumePersistent) {
             session.setAttribute("webchat_persistent_connection", Boolean.toString(persistentConnectionEnabled));
         }
-        if (!resumePersistent && paramUseSasl != null && paramUseSasl.equals("true")) {
+        if (!resumePersistent && serviceLoginActive) {
+            // Services login replaces SASL
+            boolean useServiceLogin = "true".equals(paramUseSasl);
+            session.setAttribute(connectionScope + "use_sasl", "false");
+            session.setAttribute(connectionScope + "sasl_username", "");
+            session.setAttribute(connectionScope + "sasl_password", "");
+            session.setAttribute(connectionScope + "sasl_mechanism", configuredSaslMechanism);
+            session.setAttribute(connectionScope + "use_service_login", Boolean.toString(useServiceLogin));
+            session.setAttribute(connectionScope + "service_login_account",
+                    useServiceLogin && paramSaslUsername != null ? paramSaslUsername : "");
+            session.setAttribute(connectionScope + "service_login_password",
+                    useServiceLogin && paramSaslPassword != null ? paramSaslPassword : "");
+        } else if (!resumePersistent && paramUseSasl != null && paramUseSasl.equals("true")) {
             if (paramSaslUsername != null && !paramSaslUsername.isBlank()) {
                 session.setAttribute(connectionScope + "sasl_username", paramSaslUsername);
             } else {
@@ -1040,7 +1054,10 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
     }
 %>
 
-<script>document.body.classList.add('login-page');</script>
+<script>
+    document.body.classList.add('login-page');
+    document.body.classList.toggle('default-server-only', <%= !customServerAvailable %>);
+</script>
 <nav class="login-server-sidebar" data-i18n-aria-label="nav.serverNavigation" aria-label="Server navigation">
     <button class="login-tree-login" type="button" aria-current="page">
         <i class="fas fa-right-to-bracket"></i> <span data-i18n="nav.login">Login</span>
@@ -1051,11 +1068,13 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
     <button class="login-tree-about" type="button" data-return-chat hidden>
         <i class="fas fa-comments"></i> <span data-i18n="nav.returnToChat">Return to chat</span>
     </button>
+    <% if (customServerAvailable) { %>
     <button class="server-manage-button" type="button"
             data-login-manage-servers aria-expanded="false" aria-controls="multiServerAddPanel">
         <span data-i18n="nav.manageServers">Manage servers</span>
         <span class="server-manage-count" data-server-selection-count>1/<%= maxConnections %></span>
     </button>
+    <% } %>
 </nav>
 
 <div class="login-container">
@@ -1237,6 +1256,7 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
             <% if (serverError != null) { %>
             <div class="alert alert-danger" role="alert"><%= serverError %></div>
             <% } %>
+            <% if (customServerAvailable) { %>
             <div class="login-selected-servers">
                 <strong data-i18n="login.selectedServers">Selected servers</strong>
                 <div aria-live="polite">
@@ -1244,6 +1264,7 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                     <span data-no-selected-servers data-i18n="login.noSelectedServers" hidden>No server selected</span>
                 </div>
             </div>
+            <% } %>
             
             <!-- Basic Information -->
             <div class="form-section">
@@ -1324,8 +1345,7 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
             </div>
             <% } %>
 
-            <% if (saslEnabled != null && saslEnabled.equalsIgnoreCase("true")) { %>
-            <!-- Authentication (Optional) -->
+            <% if (accountLoginAvailable) { %>
             <div class="form-section" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid rgba(255, 255, 255, 0.1);">
                 <div class="mb-3" style="background-color: rgba(88, 101, 242, 0.08); border: 1px solid rgba(88, 101, 242, 0.2); border-radius: 8px; padding: 1rem;">
                     <div style="display: flex; align-items: center; gap: 12px;">
@@ -1340,7 +1360,11 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                             <i class="fas fa-key" style="color: var(--primary-color); font-size: 1.1rem;"></i>
                             <div style="flex: 1;">
                                 <span style="font-size: 0.95rem; font-weight: 500; color: #ffffff;" data-i18n="login.sasl.title">I have an account</span>
+                                <% if (serviceLoginActive) { %>
+                                <span style="margin-left: 8px; font-size: 0.8rem; color: rgba(255, 255, 255, 0.65);" data-i18n="login.service.subtitle">(Log in via network services)</span>
+                                <% } else { %>
                                 <span style="margin-left: 8px; font-size: 0.8rem; color: rgba(255, 255, 255, 0.65);" data-i18n="login.sasl.subtitle">(Use SASL authentication)</span>
+                                <% } %>
                             </div>
                         </label>
                     </div>
@@ -1372,7 +1396,7 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                         </label>
                     </div>
 
-                    <% if (customServerAvailable) { %>
+                    <% if (customServerAvailable && !serviceLoginActive) { %>
                     <div class="form-floating mb-3" id="saslMechanismGroup" style="display: none;">
                         <select class="form-select" id="saslMechanism" name="saslMechanism">
                             <option value="PLAIN">PLAIN</option>

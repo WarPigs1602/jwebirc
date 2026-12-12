@@ -284,6 +284,9 @@ public class Webchat {
         String saslMechanism;
         String saslUsername;
         String saslPassword;
+        String useServiceLogin;
+        String serviceLoginAccount;
+        String serviceLoginPassword;
         String nick;
         String channel;
         boolean persistent;
@@ -451,6 +454,9 @@ public class Webchat {
         config.saslMechanism = (String) getHttpAttribute("sasl_mechanism");
         config.saslUsername = (String) getHttpAttribute("sasl_username");
         config.saslPassword = (String) getHttpAttribute("sasl_password");
+        config.useServiceLogin = (String) getHttpAttribute("use_service_login");
+        config.serviceLoginAccount = (String) getHttpAttribute("service_login_account");
+        config.serviceLoginPassword = (String) getHttpAttribute("service_login_password");
         config.nick = (String) getHttpAttribute("param-nick");
         config.channel = (String) getHttpAttribute("param-channel");
         config.persistent = isPersistentSession();
@@ -638,7 +644,23 @@ public class Webchat {
             getParser().setPersistent(config.persistent);
             
             // Set SASL parameters if enabled
-            if (config.useSasl != null && config.useSasl.equals("true")) {
+            // The optional services login replaces SASL when enabled
+            HttpSession loginSession = getHttpSession();
+            String serviceLoginEnabled = loginSession == null ? null
+                    : loginSession.getServletContext().getInitParameter("jwebirc.serviceLoginEnabled");
+            boolean serviceLoginConfigured = serviceLoginEnabled != null && "true".equalsIgnoreCase(serviceLoginEnabled.trim());
+            if (serviceLoginConfigured) {
+                getParser().setUseSasl(false);
+                if ("true".equals(config.useServiceLogin)) {
+                    String effectiveAccount = config.serviceLoginAccount;
+                    if (effectiveAccount == null || effectiveAccount.isBlank()) {
+                        effectiveAccount = config.nick;
+                    }
+                    getParser().setServiceLogin(
+                            loginSession.getServletContext().getInitParameter("jwebirc.serviceLoginCommand"),
+                            effectiveAccount, config.serviceLoginPassword);
+                }
+            } else if (config.useSasl != null && config.useSasl.equals("true")) {
                 String effectiveSaslUsername = config.saslUsername;
                 if (effectiveSaslUsername == null || effectiveSaslUsername.isBlank()) {
                     if (config.nick != null && !config.nick.isBlank()) {
@@ -671,6 +693,9 @@ public class Webchat {
                 hs.removeAttribute(getHttpAttributeName("sasl_password"));
                 hs.removeAttribute(getHttpAttributeName("sasl_username"));
                 hs.removeAttribute(getHttpAttributeName("use_sasl"));
+                hs.removeAttribute(getHttpAttributeName("service_login_password"));
+                hs.removeAttribute(getHttpAttributeName("service_login_account"));
+                hs.removeAttribute(getHttpAttributeName("use_service_login"));
             }
             return true;
         } catch (IOException ex) {

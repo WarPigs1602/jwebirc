@@ -327,6 +327,34 @@ public class IrcParser {
         this.saslMechanism = saslMechanism != null ? saslMechanism : SASL_MECHANISM_PLAIN;
     }
 
+    /**
+     * Enables the services login (for example NickServ IDENTIFY) which is sent
+     * once registration completes. It is used instead of SASL.
+     */
+    public void setServiceLogin(String command, String account, String password) {
+        this.serviceLoginCommand = command;
+        this.serviceLoginAccount = account;
+        this.serviceLoginPassword = password;
+        this.serviceLoginEnabled = true;
+    }
+
+    private void sendServiceLogin() {
+        if (!serviceLoginEnabled) {
+            return;
+        }
+        if (serviceLoginPassword == null || serviceLoginPassword.isEmpty()) {
+            Logger.getLogger(IrcParser.class.getName()).log(Level.INFO, "Service login skipped: no password provided");
+            return;
+        }
+        String line = ServiceLogin.build(serviceLoginCommand, serviceLoginAccount, serviceLoginPassword, pendingNick);
+        if (line == null) {
+            Logger.getLogger(IrcParser.class.getName()).log(Level.WARNING, "Service login skipped: invalid command configuration");
+            return;
+        }
+        submitMessage("%s", line);
+        Logger.getLogger(IrcParser.class.getName()).log(Level.INFO, "Service login command sent");
+    }
+
     private String host;
     private int port;
     private boolean ssl;
@@ -353,6 +381,10 @@ public class IrcParser {
     private String saslUsername;
     private String saslPassword;
     private String saslMechanism = SASL_MECHANISM_PLAIN;  // Values: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512
+    private boolean serviceLoginEnabled = false;
+    private String serviceLoginCommand;
+    private String serviceLoginAccount;
+    private String serviceLoginPassword;
     
     // SCRAM-SHA authentication state variables
     private int scramPhase = 0;  // 0: init, 1: client-first sent, 2: processing server-first, 3: client-final sent
@@ -781,6 +813,7 @@ public class IrcParser {
         // Mark the connection as fully registered once server welcome arrives.
         if ("001".equals(command)) {
             registrationComplete = true;
+            sendServiceLogin();
         }
         
         // Handle nickname rejection numerics with an automatic fallback nick.

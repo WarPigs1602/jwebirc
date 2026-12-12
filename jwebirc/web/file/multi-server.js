@@ -18,6 +18,9 @@ class MultiServerController {
         this.isConnecting = false;
         this.captchaWidgetOrigin = null;
         this.lastActiveConnectionId = null;
+        this.rememberedActiveServer = null;
+        this.rememberedServerSelection = null;
+        this.selectionStorageAvailable = true;
     }
 
     initialize() {
@@ -66,6 +69,12 @@ class MultiServerController {
                 this.updateLimit();
             });
         }
+        if (this.customAvailable) {
+            this.loadServerSelection();
+        }
+        if (this.rememberedServerSelection === null) {
+            this.rememberedServerSelection = this.selectedServers().map((server) => this.selectionKey(server));
+        }
         document.body.appendChild(this.createAddServerPanel());
         const loginManage = document.querySelector('[data-login-manage-servers]');
         if (loginManage) {
@@ -90,7 +99,10 @@ class MultiServerController {
                 else if (first) this.activate(first.dataset.connectionNode);
             });
         }
-        this.choices.forEach((choice) => choice.addEventListener('change', () => this.updateLimit()));
+        this.choices.forEach((choice) => choice.addEventListener('change', () => {
+            this.saveServerSelection();
+            this.updateLimit();
+        }));
         this.form.addEventListener('submit', (event) => this.submit(event), true);
         this.updateLimit();
     }
@@ -292,6 +304,9 @@ class MultiServerController {
     }
 
     selectedServers() {
+        if (!this.customAvailable) {
+            return this.profileList.filter((profile) => profile.id === 'default');
+        }
         const profiles = this.choices.filter((choice) => choice.checked).map((choice) => {
             return this.profileList.find((profile) => profile.id === choice.value);
         }).filter(Boolean);
@@ -304,11 +319,66 @@ class MultiServerController {
         return server.custom ? `custom:${server.host.toLowerCase()}:${Number(server.port)}:${server.tls}` : server.id;
     }
 
+    selectionKey(server) {
+        return server.savedId ? `saved:${server.savedId}` : `profile:${server.id}`;
+    }
+
+    loadServerSelection() {
+        try {
+            const raw = localStorage.getItem('jwebirc_server_selection');
+            if (raw === null) return;
+            const selection = JSON.parse(raw);
+            if (!selection || !Array.isArray(selection.servers)
+                    || selection.servers.some((key) => typeof key !== 'string')
+                    || (selection.active !== null && typeof selection.active !== 'string')) {
+                throw new Error('Invalid server selection');
+            }
+            const available = new Set([
+                ...this.choices.map((choice) => `profile:${choice.value}`),
+                ...this.savedServers.map((server) => `saved:${server.id}`)
+            ]);
+            const selected = [...new Set(selection.servers)].filter((key) => available.has(key));
+            if (selected.length > this.maxConnections && selected.includes(selection.active)) {
+                selected.splice(selected.indexOf(selection.active), 1);
+                selected.unshift(selection.active);
+            }
+            const limited = new Set(selected.slice(0, this.maxConnections));
+            this.choices.forEach((choice) => { choice.checked = limited.has(`profile:${choice.value}`); });
+            this.selectedSavedIds = new Set(this.savedServers
+                .filter((server) => limited.has(`saved:${server.id}`)).map((server) => server.id));
+            this.rememberedServerSelection = Array.from(limited);
+            this.rememberedActiveServer = limited.has(selection.active) ? selection.active : null;
+        } catch (error) {
+            this.selectionStorageAvailable = false;
+            console.error('Could not load server selection:', error);
+        }
+    }
+
+    saveServerSelection(updateSelection = true) {
+        if (!this.customAvailable || !this.selectionStorageAvailable) return;
+        try {
+            if (updateSelection) {
+                this.rememberedServerSelection = this.selectedServers().map((server) => this.selectionKey(server));
+            }
+            localStorage.setItem('jwebirc_server_selection', JSON.stringify({
+                servers: this.rememberedServerSelection,
+                active: this.rememberedActiveServer
+            }));
+        } catch (error) {
+            this.selectionStorageAvailable = false;
+            console.error('Could not save server selection:', error);
+        }
+    }
+
     validateServerLogins(servers) {
         if (!this.loginSettingsAvailable) {
             alert(this.text('Server login settings are unavailable. Reload or restore browser storage before connecting.',
                 'Server-Anmeldedaten sind nicht verfügbar. Bitte Seite neu laden oder den Browserspeicher wiederherstellen.'));
             return false;
+        }
+        if (servers.some((server) => server.custom)
+                && typeof window.clearRestoredChannelForCustomServer === 'function') {
+            window.clearRestoredChannelForCustomServer();
         }
         const nickInput = document.getElementById('nickInput');
         for (const server of servers) {
@@ -464,6 +534,7 @@ class MultiServerController {
             node.className = 'multi-server-tree-node';
             node.dataset.connectionNode = connectionId;
             node.dataset.profileKey = this.profileKey(server);
+            node.dataset.selectionKey = this.selectionKey(server);
             const serverButton = document.createElement('button');
             serverButton.type = 'button';
             serverButton.className = 'multi-server-node-button';
@@ -501,7 +572,8 @@ class MultiServerController {
         });
 
         loginButton.setAttribute('aria-current', 'false');
-        this.activate(this.jobs[0].connectionId);
+        const rememberedJob = this.jobs.find((job) => this.selectionKey(job.server) === this.rememberedActiveServer);
+        this.activate((rememberedJob || this.jobs[0]).connectionId);
         this.updateLimit();
         document.body.classList.add('multi-server-active');
         this.showNextJob();
@@ -700,7 +772,9 @@ class MultiServerController {
         addServerButton.setAttribute('aria-expanded', 'false');
         addServerButton.setAttribute('aria-controls', 'multiServerAddPanel');
         addServerButton.addEventListener('click', () => this.toggleServerPanel());
-        sidebar.appendChild(addServerButton);
+        if (this.customAvailable) {
+            sidebar.appendChild(addServerButton);
+        }
 
         const listHeading = document.createElement('div');
         listHeading.className = 'multi-server-list-heading';
@@ -1003,6 +1077,7 @@ class MultiServerController {
         checkbox.checked = selected && !connected;
         checkbox.addEventListener('change', () => {
             setSelected(checkbox.checked);
+            this.saveServerSelection();
             this.updateLimit();
         });
         const name = document.createElement('span');
@@ -1184,6 +1259,7 @@ class MultiServerController {
         if (this.saveServers(this.savedServers.filter((item) => item.id !== server.id))) {
             this.removeStoredLogin(server);
             this.selectedSavedIds.delete(server.id);
+            this.saveServerSelection();
             panel.querySelector('[data-server-editor]').hidden = true;
             this.closeLoginEditor(panel);
             this.populateAddServerPanel(panel);
@@ -1353,7 +1429,25 @@ class MultiServerController {
             aboutButton.setAttribute('aria-current', 'false');
         }
         this.lastActiveConnectionId = connectionId;
+        const activeNode = Array.from(shell.querySelectorAll('[data-connection-node]'))
+            .find((node) => node.dataset.connectionNode === connectionId);
+        if (activeNode) {
+            this.rememberedActiveServer = activeNode.dataset.selectionKey;
+            this.saveServerSelection(false);
+        }
         document.body.classList.add('multi-server-active');
+
+        const frame = document.getElementById(`frame-${connectionId}`);
+        if (frame) {
+            try {
+                const frameWindow = frame.contentWindow;
+                if (frameWindow.location.origin === window.location.origin && frameWindow.chatManager) {
+                    frameWindow.chatManager.restoreChatView();
+                }
+            } catch (error) {
+                if (error.name !== 'SecurityError') throw error;
+            }
+        }
     }
 
     removeConnection(connectionId) {
@@ -1370,7 +1464,7 @@ class MultiServerController {
             const profileKey = node.dataset.profileKey;
             node.remove();
             const choice = this.choices.find((item) => item.value === profileKey);
-            if (choice) {
+            if (choice && this.customAvailable) {
                 choice.checked = false;
             }
             this.savedServers.forEach((server) => {
@@ -1393,8 +1487,9 @@ class MultiServerController {
         this.updateLimit();
         if (restoreFocus) {
             const focusTarget = next ? next.querySelector('.multi-server-node-button')
-                : document.querySelector(document.body.classList.contains('multi-server-active')
-                    ? '[data-multi-add-server]' : '[data-login-manage-servers]');
+                : document.body.classList.contains('multi-server-active')
+                    ? document.querySelector('[data-multi-add-server]') || document.querySelector('[data-multi-about]')
+                    : document.querySelector('[data-login-manage-servers]') || document.getElementById('nickInput');
             if (focusTarget) focusTarget.focus();
         }
     }

@@ -3260,6 +3260,16 @@ class ChatManager {
             block.animate({ scrollTop: block.get(0).scrollHeight }, duration);
         }
     }
+
+    restoreChatView() {
+        if (this.chatWindow) {
+            $(this.chatWindow).stop(true);
+            this.chatWindow.scrollTop = this.chatWindow.scrollHeight;
+        }
+        if (window.postManager && window.postManager.messageInput) {
+            window.postManager.messageInput.focus();
+        }
+    }
     
     redirect(url) {
         this.win.top.location.href = url;
@@ -3362,9 +3372,6 @@ class ChatManager {
         }
 
         this.activeWindow = win;
-        if (window.postManager && window.postManager.messageInput) {
-            window.postManager.messageInput.focus();
-        }
         this.clearTabHighlight(win); // Remove highlight when tab is activated
         this.addWindow();
         this.renderTopic(win); // Update topic for new channel
@@ -3373,6 +3380,7 @@ class ChatManager {
         
         // Recompute layout (grid + visibility) for the new window type
         this.applyLayoutPreferences();
+        this.restoreChatView();
     }
     
     getActiveWindow() {

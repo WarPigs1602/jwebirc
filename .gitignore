@@ -2,3 +2,4 @@
 /jwebirc/build/
 /jwebirc/target/
 jwebirc/web/WEB-INF/.vscode/tasks.json
+.vscode/

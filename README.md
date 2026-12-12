@@ -365,16 +365,17 @@ Quick navigation:
 
 The login form can optionally allow users to select a public IRC server:
 
-Set this parameter in the external Tomcat context descriptor when one is used.
-The bundled `META-INF/context.xml` intentionally does not define it, so its
-default remains `false` unless the deployment opts in.
+Set this parameter in the active Tomcat context descriptor. The bundled
+`META-INF/context.xml` sets it to `false` until the deployment opts in.
 
 ```xml
 <Parameter name="jwebirc.customServersEnabled" value="true" override="false" />
 ```
 
-If the management panel says personal servers are disabled, check that this
-parameter is present in the context descriptor used by the running application.
+When disabled, server selection is hidden and the login uses only the default
+server, including when administrator-managed profiles are configured. Saved
+browser selections are retained for when server selection is enabled again.
+The login has no sidebar; chat controls are displayed above the chat instead.
 Changes to a Tomcat context require the application to be reloaded and may
 disconnect active chats.
 
@@ -409,11 +410,14 @@ login settings or browser site data to remove them. Credentials are sent only
 when connecting to the corresponding server; plain TCP does not protect them.
 
 The maximum number of concurrent connections defaults to 3 and can be set from
-1 to 10:
+1 to 10 in the active Tomcat context descriptor:
 
 ```xml
 <Parameter name="jwebirc.maxConnections" value="3" override="false" />
 ```
+
+The selected servers and last active server are remembered in browser local
+storage for the next login.
 
 Additional administrator-managed profiles are optional. Define them as
 semicolon-separated `id|label|hostname|port|tls` entries; IDs may contain only
@@ -704,6 +708,26 @@ offers a mechanism choice for personal servers without individual settings.
 **How to Choose:**
 - Use **SCRAM-SHA-256** or **SCRAM-SHA-512** if your IRC server supports them (recommended)
 - Fall back to **PLAIN** if the server doesn't support SCRAM mechanisms
+
+### Services login (replaces SASL)
+
+Optionally, jWebIRC can log in through network services (for example
+`/msg NickServ IDENTIFY`) instead of SASL. When `jwebirc.serviceLoginEnabled` is
+`true`, SASL is not used: the "I have an account" section of the login form
+(account name and password) is used for the services login instead, and the
+SASL mechanism choice is hidden. The command is sent by the server right after
+the IRC welcome (`001`); the password is never sent back to the browser.
+
+```xml
+<Parameter name="jwebirc.serviceLoginEnabled" value="true" override="false" />
+<!-- Free command. Placeholders: %ACCOUNT% (defaults to the nick), %PASSWORD%, %NICK% -->
+<Parameter name="jwebirc.serviceLoginCommand" value="/msg NickServ IDENTIFY %ACCOUNT% %PASSWORD%" override="false" />
+```
+
+`/msg`, `/privmsg` and `/query` send a PRIVMSG, `/notice` sends a NOTICE,
+`/quote` and `/raw` send the rest as a raw IRC line, and any other command is
+sent as a raw IRC line (for example `NS IDENTIFY %PASSWORD%`). The login is
+skipped when no password is entered.
 
 ### UI Preferences & Display Options
 

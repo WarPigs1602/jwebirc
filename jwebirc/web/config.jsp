@@ -48,6 +48,8 @@
     String webircIncludeSecure = param(ctx, "jwebirc.webircIncludeSecure", "true");
     String saslEnabled = param(ctx, "jwebirc.saslEnabled", "true");
     String saslMechanism = param(ctx, "jwebirc.saslMechanism", "PLAIN");
+    String serviceLoginEnabled = param(ctx, "jwebirc.serviceLoginEnabled", "false");
+    String serviceLoginCommand = param(ctx, "jwebirc.serviceLoginCommand", "/msg NickServ IDENTIFY %ACCOUNT% %PASSWORD%");
 
     String captchaEnabled = param(ctx, "jwebirc.captchaEnabled", "false");
     String captchaType = param(ctx, "jwebirc.captchaType", "TURNSTILE");
