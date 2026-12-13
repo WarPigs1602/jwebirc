@@ -1096,8 +1096,8 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
         <% if (captchaError != null) { %>
         <div class="captcha-error-card" style="filter: hue-rotate(<%= userHue %>deg); font-size: <%= userFontSize %>px; text-align: center; padding: 1.5rem 1rem;">
             <div style="font-size: 3rem; margin-bottom: 1rem; color: var(--primary-color);">⚠️</div>
-            <h3 style="margin-bottom: 0.75rem; color: #fff; font-weight: 700;" data-i18n="login.captchaFailed">CAPTCHA Verification Failed</h3>
-            <p style="color: #b5b5b5; margin-bottom: 1.25rem; line-height: 1.6;" data-i18n="login.captchaFailedDetail"><%= captchaError %></p>
+            <h3 style="margin-bottom: 0.75rem; color: var(--text-primary); font-weight: 700;" data-i18n="login.captchaFailed">CAPTCHA Verification Failed</h3>
+            <p style="color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.6;" data-i18n="login.captchaFailedDetail"><%= captchaError %></p>
             <button class="btn btn-primary w-100" onclick="window.history.back();" data-i18n="login.back">Back</button>
         </div>
         <%
@@ -1346,8 +1346,8 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
             <% } %>
 
             <% if (accountLoginAvailable) { %>
-            <div class="form-section" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid rgba(255, 255, 255, 0.1);">
-                <div class="mb-3" style="background-color: rgba(88, 101, 242, 0.08); border: 1px solid rgba(88, 101, 242, 0.2); border-radius: 8px; padding: 1rem;">
+            <div class="form-section" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--surface-border);">
+                <div class="mb-3" style="background-color: var(--surface-tint); border: 1px solid var(--surface-border-strong); border-radius: 8px; padding: 1rem;">
                     <div style="display: flex; align-items: center; gap: 12px;">
                         <input class="form-check-input" 
                                type="checkbox" 
@@ -1359,11 +1359,11 @@ String bundleQuery = bundleVersion.isEmpty() ? "" : "?v=" + bundleVersion;
                         <label class="form-check-label" for="useSaslAuth" style="cursor: pointer; margin: 0; flex: 1; display: flex; align-items: center; gap: 8px;">
                             <i class="fas fa-key" style="color: var(--primary-color); font-size: 1.1rem;"></i>
                             <div style="flex: 1;">
-                                <span style="font-size: 0.95rem; font-weight: 500; color: #ffffff;" data-i18n="login.sasl.title">I have an account</span>
+                                <span style="font-size: 0.95rem; font-weight: 500; color: var(--text-primary);" data-i18n="login.sasl.title">I have an account</span>
                                 <% if (serviceLoginActive) { %>
-                                <span style="margin-left: 8px; font-size: 0.8rem; color: rgba(255, 255, 255, 0.65);" data-i18n="login.service.subtitle">(Log in via network services)</span>
+                                <span style="margin-left: 8px; font-size: 0.8rem; color: var(--text-muted);" data-i18n="login.service.subtitle">(Log in via network services)</span>
                                 <% } else { %>
-                                <span style="margin-left: 8px; font-size: 0.8rem; color: rgba(255, 255, 255, 0.65);" data-i18n="login.sasl.subtitle">(Use SASL authentication)</span>
+                                <span style="margin-left: 8px; font-size: 0.8rem; color: var(--text-muted);" data-i18n="login.sasl.subtitle">(Use SASL authentication)</span>
                                 <% } %>
                             </div>
                         </label>

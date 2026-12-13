@@ -201,6 +201,8 @@ public final class AssetBundler {
 
     private static boolean requiresSpace(char previous, char next) {
         return (isIdentifier(previous) && isIdentifier(next))
+                || (previous == ')' && (isIdentifier(next) || next == '[' || next == ':' || next == '*'))
+                || (isIdentifier(previous) && next == '(')
                 || (isIdentifier(previous) && isQuote(next))
                 || (isQuote(previous) && isIdentifier(next));
     }

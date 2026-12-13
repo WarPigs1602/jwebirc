@@ -28,19 +28,19 @@
     --surface: rgba(255, 255, 255, 0.82);
     --surface-elevated: #ffffff;
     --surface-solid: #ffffff;
-    --surface-border: rgba(60, 64, 120, 0.14);
-    --surface-border-strong: rgba(60, 64, 120, 0.28);
+    --surface-border: rgba(60, 64, 120, 0.24);
+    --surface-border-strong: rgba(60, 64, 120, 0.42);
     --surface-tint: rgba(109, 92, 240, 0.1);
     --surface-tint-strong: rgba(109, 92, 240, 0.2);
 
-    --text-primary: #1b1d3a;
-    --text-secondary: #3d4166;
-    --text-muted: #6b7099;
-    --text-link: #5a49d8;
+    --text-primary: #12142e;
+    --text-secondary: #2f3358;
+    --text-muted: #565b82;
+    --text-link: #4a39c4;
     --text-on-primary: #ffffff;
 
-    --border-color: rgba(60, 64, 120, 0.14);
-    --border-color-light: rgba(60, 64, 120, 0.28);
+    --border-color: rgba(60, 64, 120, 0.24);
+    --border-color-light: rgba(60, 64, 120, 0.42);
     --shadow-md: 0 8px 24px rgba(40, 44, 100, 0.12);
     --shadow-lg: 0 24px 60px rgba(40, 44, 100, 0.18);
     --shadow-hover: 0 10px 28px rgba(40, 44, 100, 0.16);
@@ -54,49 +54,94 @@
         radial-gradient(800px 600px at 105% 10%, rgba(244, 114, 182, 0.14), transparent 60%),
         radial-gradient(900px 700px at 50% 120%, rgba(34, 211, 238, 0.12), transparent 60%);
 
-    --irc-notice-color: #b45309;
-    --irc-action-color: #9333ea;
-    --irc-join-color: #059669;
-    --irc-part-color: #e11d48;
-    --irc-quit-color: #64748b;
-    --irc-nick-color: #0284c7;
-    --irc-topic-color: #0d9488;
-    --irc-mode-color: #c2410c;
+    --irc-notice-color: #92400e;
+    --irc-action-color: #7e22ce;
+    --irc-join-color: #047857;
+    --irc-part-color: #be123c;
+    --irc-quit-color: #475569;
+    --irc-nick-color: #0369a1;
+    --irc-topic-color: #0f766e;
+    --irc-mode-color: #9a3412;
 }
 
 /* Base stylesheet colours that assume a dark background */
 .chat_frame span[style*="color: #808080"],
 .chat_frame span[style*="color: #808080"] * {
-    color: #7a7f9e !important;
+    color: #565b82 !important;
 }
 
 .chat_frame span[style*="color: #ff0000"],
 .chat_frame .irc-highlight-line {
-    color: #e11d48 !important;
+    color: #be123c !important;
 }
 
 .chat_frame span[style*="color: #00ff00"],
+.chat_frame span[style*="color: #00aa00"],
 .chat_frame span[style*="#channel"] {
-    color: #059669 !important;
+    color: #047857 !important;
 }
 
-.chat_frame span[style*="color: #ffff00"] {
-    color: #b45309 !important;
+.chat_frame span[style*="color: #ffff00"],
+.chat_frame span[style*="color: #ffaa00"] {
+    color: #92400e !important;
+}
+
+.chat_frame span[style*="color: #ff6600"] {
+    color: #9a3412 !important;
+}
+
+.chat_frame span[style*="color: #00aaff"] {
+    color: #0369a1 !important;
+}
+
+.chat_frame span[style*="color: #888"] {
+    color: #565b82 !important;
 }
 
 .chat_frame span[style*="color: #ff00ff"],
 .right_frame span[style*="color: #ff00ff"] {
-    color: #9333ea !important;
+    color: #7e22ce !important;
 }
 
 .chat_frame span[style*="color: #00ffff"],
 .right_frame span[style*="color: #00ffff"] {
-    color: #0891b2 !important;
+    color: #0e7490 !important;
 }
 
 .chat_frame span[style*="color: #0000ff"],
 .right_frame span[style*="color: #0000ff"] {
-    color: #2563eb !important;
+    color: #1d4ed8 !important;
+}
+
+/* mIRC colour codes: pale foregrounds are unreadable on white (skipped when a background is set) */
+.chat_frame span[style^="color: white"]:not([style*="background-color"]),
+.chat_frame span[style*=" color: white"]:not([style*="background-color"]) {
+    color: #475569 !important;
+}
+
+.chat_frame span[style^="color: lightgray"]:not([style*="background-color"]),
+.chat_frame span[style*=" color: lightgray"]:not([style*="background-color"]) {
+    color: #4b5563 !important;
+}
+
+.chat_frame span[style^="color: yellow"]:not([style*="background-color"]),
+.chat_frame span[style*=" color: yellow"]:not([style*="background-color"]) {
+    color: #854d0e !important;
+}
+
+.chat_frame span[style^="color: lightgreen"]:not([style*="background-color"]),
+.chat_frame span[style*=" color: lightgreen"]:not([style*="background-color"]) {
+    color: #166534 !important;
+}
+
+.chat_frame span[style^="color: cyan"]:not([style*="background-color"]),
+.chat_frame span[style*=" color: cyan"]:not([style*="background-color"]) {
+    color: #0e7490 !important;
+}
+
+.chat_frame span[style^="color: pink"]:not([style*="background-color"]),
+.chat_frame span[style*=" color: pink"]:not([style*="background-color"]) {
+    color: #be185d !important;
 }
 
 .chat_frame .irc-highlight-line {

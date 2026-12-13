@@ -47,7 +47,7 @@
             }
             
             // Apply current template
-            this.applyTemplate(this.currentTemplate);
+            this.applyTemplate(this.currentTemplate, false);
         },
         
         /**
@@ -104,7 +104,7 @@
          * Apply a template
          * @param {string} templateName - Template identifier
          */
-        applyTemplate: function(templateName) {
+        applyTemplate: function(templateName, propagate = true) {
             if (!templateName || !this.enabled) return;
             
             // Check if template exists in available templates
@@ -150,6 +150,41 @@
             document.dispatchEvent(new CustomEvent('templateChanged', {
                 detail: { template: templateName }
             }));
+
+            if (propagate) {
+                this.syncRelatedWindows(templateName);
+            }
+        },
+
+        /**
+         * Keep the server sidebar (parent page), chat frames and the about frame
+         * of a multi-server shell on the same theme.
+         * @param {string} templateName - Template identifier
+         */
+        syncRelatedWindows: function(templateName) {
+            const visited = new Set();
+            const sync = (win) => {
+                if (!win || visited.has(win)) return;
+                visited.add(win);
+                try {
+                    if (win !== window) {
+                        if (win.TemplateSystem && typeof win.TemplateSystem.applyTemplate === 'function') {
+                            win.TemplateSystem.applyTemplate(templateName, false);
+                        } else {
+                            const link = win.document.querySelector('link[data-template="custom"]');
+                            if (link) {
+                                link.href = `templates/${templateName}/style.css`;
+                            }
+                        }
+                    }
+                    for (let i = 0; i < win.frames.length; i++) {
+                        sync(win.frames[i]);
+                    }
+                } catch (error) {
+                    // Cross-origin frames cannot be themed from here.
+                }
+            };
+            sync(window.top);
         },
         
         /**

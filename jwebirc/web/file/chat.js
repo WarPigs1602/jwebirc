@@ -60,10 +60,10 @@ class ChatManager {
 
         // Nick color palettes (theme-aware)
         this.lightNickColors = [
-            '#7c3aed', '#9333ea', '#a855f7', '#c026d3', '#db2777',
-            '#e11d48', '#dc2626', '#ea580c', '#d97706', '#ca8a04',
-            '#65a30d', '#16a34a', '#059669', '#0d9488', '#0891b2',
-            '#0284c7', '#2563eb', '#4f46e5', '#6366f1', '#7c3aed'
+            '#6d28d9', '#7e22ce', '#9333ea', '#a21caf', '#be185d',
+            '#be123c', '#b91c1c', '#c2410c', '#b45309', '#854d0e',
+            '#4d7c0f', '#15803d', '#047857', '#0f766e', '#0e7490',
+            '#0369a1', '#1d4ed8', '#4338ca', '#4f46e5', '#5b21b6'
         ];
         this.darkNickColors = [
             '#a78bfa', '#c084fc', '#e879f9', '#f0abfc', '#fb7185',
@@ -2463,7 +2463,10 @@ class ChatManager {
             return;
         }
 
-        if (oldnick.toLowerCase() === window.user.toLowerCase()) {
+        // IrcParser#handleNick may already have updated window.user before calling this method.
+        const currentUser = (window.user || '').toLowerCase();
+        const isOwnNick = currentUser === oldnick.toLowerCase() || currentUser === newnick.toLowerCase();
+        if (isOwnNick) {
             window.user = newnick;
             this.userColor = this.getNickColor(newnick);
         }
@@ -2486,11 +2489,24 @@ class ChatManager {
                         this.renderUserlist(channel);
                     }
                     
-                    const nickChange = this.buildI18nSpan('chat.nickChange', '{oldnick} has changed their nick to {newnick}', { oldnick: parsed, newnick });
-                    this.parsePages(this.getTimestamp() + " <span style=\"color: #ff0000\">==</span> <span style=\"color: " + color + ";\">" + nickChange + "</span>\n", channel);
+                    if (!isOwnNick) {
+                        const nickChange = this.buildI18nSpan('chat.nickChange', '{oldnick} has changed their nick to {newnick}', { oldnick: parsed, newnick });
+                        this.parsePages(this.getTimestamp() + " <span style=\"color: #ff0000\">==</span> <span style=\"color: " + color + ";\">" + nickChange + "</span>\n", channel);
+                    }
                     break;
                 }
             }
+        }
+
+        if (isOwnNick) {
+            // Own nick changes are shown in every window: status, channels and queries.
+            const color = this.getNickColor(newnick);
+            const nickChange = this.buildI18nSpan('chat.nickChange', '{oldnick} has changed their nick to {newnick}', { oldnick, newnick });
+            const line = this.getTimestamp() + " <span style=\"color: #ff0000\">==</span> <span style=\"color: " + color + ";\">" + nickChange + "</span>\n";
+            this.channels
+                .filter((elem) => elem.type !== 'list')
+                .map((elem) => elem.page)
+                .forEach((page) => this.parsePages(line, page));
         }
     }
     

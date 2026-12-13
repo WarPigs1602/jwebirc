@@ -1621,3 +1621,12 @@ nv.highlighted:not(.unread)::after {
     flex: 0 0 auto;
     margin: 0;
 }
+
+/* About page in preconfigured-server mode: no top bar, the page's back link returns. */
+.default-server-only #multiServerShell:has(.multi-server-about-frame.active) {
+    grid-template-rows: minmax(0, 1fr);
+}
+
+.default-server-only #multiServerShell:has(.multi-server-about-frame.active) .multi-server-sidebar {
+    display: none;
+}
